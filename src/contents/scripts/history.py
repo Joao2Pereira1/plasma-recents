@@ -36,7 +36,10 @@ def _empty_history() -> dict[str, Any]:
 
 
 def _normalize_path(path: str) -> str:
-    return str(Path(path).expanduser().resolve(strict=False))
+    try:
+        return str(Path(path).expanduser().resolve(strict=False))
+    except (OSError, RuntimeError):
+        return os.path.abspath(os.path.normpath(os.path.expanduser(path)))
 
 
 def load_history() -> dict[str, Any]:
@@ -207,10 +210,10 @@ def apply_favorites(
         if fav_path in present_paths:
             continue
         target = Path(fav_path)
-        exists = target.exists()
+        exists = os.path.exists(fav_path)
         if not exists and not include_missing:
             continue
-        is_dir = target.is_dir()
+        is_dir = os.path.isdir(fav_path)
         if expected_kind == "folder" and (not exists or not is_dir):
             continue
         if expected_kind == "file" and exists and is_dir:

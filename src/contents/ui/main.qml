@@ -129,12 +129,12 @@ PlasmoidItem {
             root.widgetConfig.show_directories_tab !== false,
             root.widgetConfig.show_most_used_tab !== false
         ]
-        if (tabs[tabBar.currentIndex]) {
+        if (tabs[root.currentTabIndex]) {
             return
         }
         for (let i = 0; i < tabs.length; ++i) {
             if (tabs[i]) {
-                tabBar.currentIndex = i
+                root.currentTabIndex = i
                 return
             }
         }
@@ -230,41 +230,44 @@ PlasmoidItem {
                 return
             }
 
+            let payload = null
             try {
-                const payload = parseJsonResponse(stdout)
-                if (!payload) {
-                    statusText = "Empty response from backend."
-                    return
-                }
-
-                if (payload.config) {
-                    root.widgetConfig = payload.config
-                }
-                if (payload.configPath) {
-                    root.userConfigPath = String(payload.configPath)
-                }
-
-                root.vscodeItems = normalizeItemList(payload.vscode, "file")
-                root.filesItems = normalizeItemList(payload.recent_files, "file")
-                root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
-                root.mostUsedItems = normalizeItemList(payload.most_used, "file")
-
-                ensureVisibleTabSelected()
-                resetPagination()
-                applyFilter()
-
-                if (payload.errors && payload.errors.length > 0) {
-                    showAlert(payload.errors.join("\n"))
-                    statusText = "Updated with warnings."
-                } else {
-                    root.alertText = ""
-                    statusText = "Recent items updated."
-                }
+                payload = parseJsonResponse(stdout)
             } catch (e) {
                 statusText = "Could not load recent items."
                 showAlert("Invalid data received from backend.")
                 console.log("refresh() JSON parsing failed:", e.message)
                 console.log("refresh() stdout:", stdout)
+                return
+            }
+
+            if (!payload) {
+                statusText = "Empty response from backend."
+                return
+            }
+
+            if (payload.config) {
+                root.widgetConfig = payload.config
+            }
+            if (payload.configPath) {
+                root.userConfigPath = String(payload.configPath)
+            }
+
+            root.vscodeItems = normalizeItemList(payload.vscode, "file")
+            root.filesItems = normalizeItemList(payload.recent_files, "file")
+            root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
+            root.mostUsedItems = normalizeItemList(payload.most_used, "file")
+
+            ensureVisibleTabSelected()
+            resetPagination()
+            applyFilter()
+
+            if (payload.errors && payload.errors.length > 0) {
+                showAlert(payload.errors.join("\n"))
+                statusText = "Updated with warnings."
+            } else {
+                root.alertText = ""
+                statusText = "Recent items updated."
             }
         })
     }
@@ -307,7 +310,7 @@ PlasmoidItem {
             showAlert(msg)
             return
         }
-        const app = tabBar.currentIndex === 0 ? "code" : "default"
+        const app = root.currentTabIndex === 0 ? "code" : "default"
         openPath(targetPath, app)
     }
 
@@ -711,8 +714,8 @@ PlasmoidItem {
         id: itemContextMenu
 
         Controls.MenuItem {
-            text: tabBar.currentIndex === 0 ? "Open in Code" : "Open"
-            icon.name: tabBar.currentIndex === 0 ? "vscode" : "document-open"
+            text: root.currentTabIndex === 0 ? "Open in Code" : "Open"
+            icon.name: root.currentTabIndex === 0 ? "vscode" : "document-open"
             onTriggered: root.openItemPrimary(root.contextItemPath, root.contextItemExists)
         }
 
@@ -840,10 +843,22 @@ PlasmoidItem {
             PlasmaComponents.TabBar {
                 id: tabBar
                 Layout.fillWidth: true
-                currentIndex: 0
+
+                Component.onCompleted: currentIndex = root.currentTabIndex
+
+                Connections {
+                    target: root
+                    function onCurrentTabIndexChanged() {
+                        if (tabBar.currentIndex !== root.currentTabIndex) {
+                            tabBar.currentIndex = root.currentTabIndex
+                        }
+                    }
+                }
 
                 onCurrentIndexChanged: {
-                    root.currentTabIndex = currentIndex
+                    if (root.currentTabIndex !== currentIndex) {
+                        root.currentTabIndex = currentIndex
+                    }
                     root.resetPagination()
                     root.applyFilter()
                 }
