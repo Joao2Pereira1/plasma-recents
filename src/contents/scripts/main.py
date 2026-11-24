@@ -106,6 +106,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="path to a specific 'state.vscdb' database to use",
     )
     parser.add_argument(
+        "--force-refresh",
+        action="store_true",
+        help="bypass VS Code database discovery cache and rescan",
+    )
+    parser.add_argument(
         "--list-apps",
         action="store_true",
         help="list applications configured in the 'Open With' menu",
@@ -328,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
             include_missing=include_missing,
             db_override=db_override,
             excluded_directories=excluded_dirs,
+            force_refresh=bool(args.force_refresh),
         )
 
         history = load_history()

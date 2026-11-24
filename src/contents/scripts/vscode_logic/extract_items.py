@@ -275,6 +275,7 @@ def find_recent(
     include_missing: bool,
     db_override: str | None = None,
     excluded_directories: list[str] | None = None,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     """Find recent files and folders from detected VS Code databases."""
     errors: list[str] = []
@@ -302,7 +303,7 @@ def find_recent(
             }
         candidates = [("override", override_path)]
     else:
-        candidates = db_candidates()
+        candidates = db_candidates(force_refresh=force_refresh)
 
     for source, db_path in candidates:
         checked_entry: dict[str, Any] = {
@@ -349,6 +350,7 @@ def fetch_vscode_items(
     include_missing: bool = False,
     db_override: str | None = None,
     excluded_directories: list[str] | None = None,
+    force_refresh: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Fetch VS Code items alongside any errors encountered."""
     try:
@@ -357,6 +359,7 @@ def fetch_vscode_items(
             include_missing=include_missing,
             db_override=db_override,
             excluded_directories=excluded_directories,
+            force_refresh=force_refresh,
         )
     except (OSError, sqlite3.Error, ValueError) as exc:
         log.error(f"Error loading VS Code items: {exc}")

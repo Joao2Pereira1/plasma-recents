@@ -2,47 +2,51 @@
 
 """Locates VS Code state.vscdb database candidates on disk.
 
-vscode_db_locator.db_candidates() resolves the actual state.vscdb path(s) to
-read, combining three discovery routes (in order):
-- explicit override: the VSCODE_RECENTS_DB env var, if set
-- per-variant paths: for each variant in VSCODE_REGISTRY, product.json
-  (when found) gives the exact shared-storage folder name, plus fixed
-  fallback paths for legacy/portable/flatpak layouts
-- generic scan: a filesystem sweep for any other state.vscdb
+Combines three discovery routes in priority order:
+- explicit override: VSCODE_RECENTS_DB environment variable
+- per-variant paths: product.json sharedDataFolderName and known fallbacks
+- generic scan: cached filesystem sweep for any other state.vscdb
 """
 
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Any
-from logger import log
 
-# Internal imports
+from logger import log
 from vscode_logic.vscode_registry import get_vscode_variants
 
-# Dependencies loaded from vscode_registry
 CODE_VARIANTS: list[dict[str, Any]] = get_vscode_variants()
+CACHE_TTL_SECONDS = 3600
 
 
-# XDG base directories
-# ---------------------------------------------------------------------------
-
-
+# Return the user's XDG config base directory.
 def xdg_config_home() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser()
 
 
+# Return the user's XDG data base directory.
 def xdg_data_home() -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
+    return Path(
+        os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+    ).expanduser()
 
 
-# Shared helper: dedupe by expanded path, keeping first occurrence
-# ---------------------------------------------------------------------------
+# Return the user's XDG cache base directory.
+def xdg_cache_home() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser()
+
+
+# Return the cache file path for discovered VS Code databases.
+def cache_file_path() -> Path:
+    cache_dir = xdg_cache_home() / "recents-tracker-widget"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / "vscode_installs_cache.json"
 
 
 def _dedupe_paths(paths: list[Path]) -> list[Path]:
-    """Expand and dedupe a list of paths, preserving order."""
     seen: set[Path] = set()
     out: list[Path] = []
     for path in paths:
@@ -54,8 +58,9 @@ def _dedupe_paths(paths: list[Path]) -> list[Path]:
     return out
 
 
-def _dedupe_candidates(candidates: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
-    """Expand and dedupe (label, path) candidates by path, keeping first label."""
+def _dedupe_candidates(
+    candidates: list[tuple[str, Path]],
+) -> list[tuple[str, Path]]:
     seen: set[Path] = set()
     out: list[tuple[str, Path]] = []
     for label, path in candidates:
@@ -67,17 +72,10 @@ def _dedupe_candidates(candidates: list[tuple[str, Path]]) -> list[tuple[str, Pa
     return out
 
 
-# Route 2: per-variant discovery via product.json
-# ---------------------------------------------------------------------------
-
-
-def candidate_product_json_paths(command: str, extra_paths: list[str]) -> list[Path]:
-    """Find product.json candidates for a VS Code-like installation.
-
-    Resolves `command` on PATH and probes a few directories relative to the
-    executable (its own dir and up to two parents), on top of the registry's
-    known product_paths. Only paths that actually exist are returned.
-    """
+def candidate_product_json_paths(
+    command: str, extra_paths: list[str]
+) -> list[Path]:
+    """Find existing product.json candidates for a VS Code installation."""
     candidates: list[Path] = []
     executable = shutil.which(command)
 
@@ -89,7 +87,12 @@ def candidate_product_json_paths(command: str, extra_paths: list[str]) -> list[P
                     base / "product.json",
                     base / "resources" / "app" / "product.json",
                     base / "lib" / command / "product.json",
-                    base / "share" / command / "resources" / "app" / "product.json",
+                    base
+                    / "share"
+                    / command
+                    / "resources"
+                    / "app"
+                    / "product.json",
                 ]
             )
 
@@ -98,24 +101,18 @@ def candidate_product_json_paths(command: str, extra_paths: list[str]) -> list[P
 
 
 def read_product_json(path: Path) -> dict[str, Any]:
-    """Read and parse a product.json file, returning {} on any failure."""
+    """Read and parse a product.json file, returning {} on failure."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        log.warning(f"Failed to read or parse product.json at '{path}': {exc}")
+    except (OSError, json.JSONDecodeError) as exc:
+        log.warning(f"Failed to read product.json at '{path}': {exc}")
         return {}
 
 
 def shared_db_from_product_json(
     product_path: Path, fallback_label: str
 ) -> tuple[str, Path] | None:
-    """Given a product.json, resolve the exact state.vscdb path for this
-    install using its sharedDataFolderName — or None if that key is missing.
-
-    product.json itself is metadata, not a database: sharedDataFolderName is
-    the name of a folder under the home dir where this install's actual
-    state.vscdb (SQLite) lives.
-    """
+    """Resolve state.vscdb from product.json's sharedDataFolderName."""
     product = read_product_json(product_path)
     product_label = (
         product.get("nameLong") or product.get("nameShort") or fallback_label
@@ -131,18 +128,64 @@ def shared_db_from_product_json(
     )
 
 
-# Route 3: generic filesystem scan (fallback for unmodeled installs)
-# ---------------------------------------------------------------------------
+def _load_cached_dbs(
+    now: float | None = None,
+) -> list[tuple[str, Path]] | None:
+    cache_path = cache_file_path()
+    if not cache_path.is_file():
+        return None
+
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        log.warning(f"Failed to read VS Code DB cache '{cache_path}': {exc}")
+        return None
+
+    if not isinstance(data, dict):
+        return None
+
+    timestamp = data.get("timestamp")
+    databases = data.get("databases")
+    if not isinstance(timestamp, (int, float)) or not isinstance(
+        databases, list
+    ):
+        return None
+
+    current_time = now if now is not None else time.time()
+    if current_time - float(timestamp) > CACHE_TTL_SECONDS:
+        return None
+
+    cached: list[tuple[str, Path]] = []
+    for entry in databases:
+        if not isinstance(entry, dict):
+            continue
+        raw_path = entry.get("path")
+        label = str(entry.get("label") or "discovered")
+        if isinstance(raw_path, str) and raw_path:
+            db_path = Path(raw_path).expanduser()
+            if db_path.exists():
+                cached.append((label, db_path))
+    return cached
 
 
-def discovered_state_dbs() -> list[tuple[str, Path]]:
-    """Search common locations for VS Code state.vscdb databases.
+def _save_cached_dbs(found: list[tuple[str, Path]]) -> None:
+    cache_path = cache_file_path()
+    payload = {
+        "timestamp": int(time.time()),
+        "databases": [
+            {"label": label, "path": str(path)} for label, path in found
+        ],
+    }
+    try:
+        cache_path.write_text(
+            json.dumps(payload, indent=4, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.warning(f"Failed to write VS Code DB cache '{cache_path}': {exc}")
 
-    Generic fallback scan: walks XDG config/data dirs (and a few known
-    shared/Flatpak roots) for any state.vscdb whose path suggests it
-    belongs to a VS Code-family editor. Catches variants or non-standard
-    install layouts not explicitly covered by VSCODE_REGISTRY.
-    """
+
+def _scan_filesystem_dbs() -> list[tuple[str, Path]]:
     roots = [
         xdg_config_home(),
         xdg_data_home(),
@@ -168,32 +211,35 @@ def discovered_state_dbs() -> list[tuple[str, Path]]:
                     found.append(("discovered", db))
         except (PermissionError, OSError) as exc:
             log.warning(
-                f"Permission denied or I/O error scanning root directory '{root}': {exc}"
+                f"Permission or I/O error scanning directory '{root}': {exc}"
             )
             continue
-
     return found
 
 
-# Main entry point: builds and orders the full candidate list
-# ---------------------------------------------------------------------------
+def discovered_state_dbs(
+    force_refresh: bool = False,
+) -> list[tuple[str, Path]]:
+    """Return discovered state.vscdb paths, using cache unless expired."""
+    if not force_refresh:
+        cached = _load_cached_dbs()
+        if cached is not None:
+            return cached
+
+    found = _scan_filesystem_dbs()
+    _save_cached_dbs(found)
+    return found
 
 
-def db_candidates() -> list[tuple[str, Path]]:
-    """Build the ordered list of databases that may contain recent items.
-
-    Order:
-    - explicit env override
-    - per-variant candidates (product.json)
-    - generic filesystem scan
-    Duplicate paths are dropped, keeping the first (highest-priority) occurrence.
-    """
+def db_candidates(force_refresh: bool = False) -> list[tuple[str, Path]]:
+    """Build the ordered list of databases that may contain recent items."""
     candidates: list[tuple[str, Path]] = []
     explicit_db = os.environ.get("VSCODE_RECENTS_DB")
 
     if explicit_db:
         log.info(
-            f"Using explicit database override from environment variable: {explicit_db}"
+            "Using explicit database override from env: "
+            f"{explicit_db}"
         )
         candidates.append(("explicit env", Path(explicit_db).expanduser()))
 
@@ -206,21 +252,19 @@ def db_candidates() -> list[tuple[str, Path]]:
             command, list(variant["product_paths"])
         )
 
-        # 2a: exact shared-storage path, resolved from product.json's
-        # sharedDataFolderName when a readable product.json is found
-        # (product.json is metadata, not the DB itself)
         for product_path in product_paths:
             resolved = shared_db_from_product_json(product_path, label)
             if resolved:
                 candidates.append(resolved)
 
-        # 2b: fixed fallback guesses, added unconditionally as a safety
-        # net regardless of whether product.json resolved above
         candidates.extend(
             [
                 (
                     f"{label} shared",
-                    Path.home() / default_shared_dir / "sharedStorage" / "state.vscdb",
+                    Path.home()
+                    / default_shared_dir
+                    / "sharedStorage"
+                    / "state.vscdb",
                 ),
                 (
                     f"{label} legacy config",
@@ -262,7 +306,5 @@ def db_candidates() -> list[tuple[str, Path]]:
             ]
         )
 
-    # Route 3: generic scan, lowest priority
-    candidates.extend(discovered_state_dbs())
-
+    candidates.extend(discovered_state_dbs(force_refresh=force_refresh))
     return _dedupe_candidates(candidates)
