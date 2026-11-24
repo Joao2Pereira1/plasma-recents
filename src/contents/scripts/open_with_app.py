@@ -19,8 +19,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from config_loader import load_config
 from history import record_app_usage, sort_apps_by_usage
 from logger import log
+from terminal import is_terminal_app, open_terminal
 from vscode_logic.vscode_registry import VSCODE_REGISTRY, get_vscode_commands
 
 GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
@@ -402,6 +404,17 @@ def open_path(path: str, app: str) -> dict[str, Any]:
         if "--new-window" not in command:
             command.append("--new-window")
 
+    if is_terminal_app(configured_app, command):
+        configured_term = load_config().get("terminal") or None
+        term_res = open_terminal(
+            target,
+            exec_command=[*command, target],
+            configured_terminal=configured_term,
+        )
+        if term_res.get("ok"):
+            record_app_usage(target, app)
+        return term_res
+
     command.append(target)
 
     try:
@@ -436,9 +449,10 @@ def open_containing_folder(path: str) -> dict[str, Any]:
 
 def _parse_desktop_file(
     desktop_path: Path, custom_name: str | None
-) -> tuple[str, str]:
+) -> tuple[str, str, bool]:
     exec_line = ""
     desktop_name = ""
+    is_terminal = False
     in_desktop_entry = False
 
     with open(desktop_path, "r", encoding="utf-8") as handle:
@@ -453,6 +467,8 @@ def _parse_desktop_file(
                 exec_line = line[5:].strip()
             elif line.startswith("Name=") and not desktop_name:
                 desktop_name = line[5:].strip()
+            elif line.startswith("Terminal="):
+                is_terminal = line[9:].strip().lower() == "true"
 
     if not exec_line:
         raise ValueError("Invalid .desktop file: Exec line missing.")
@@ -480,7 +496,7 @@ def _parse_desktop_file(
         or desktop_name
         or display_name_from_executable(Path(resolved_exe))
     )
-    return app_name, command_str
+    return app_name, command_str, is_terminal
 
 
 def add_open_with_app(
@@ -503,9 +519,10 @@ def add_open_with_app(
         name.strip() if isinstance(name, str) and name.strip() else None
     )
 
+    is_terminal = False
     if executable_path.suffix == ".desktop":
         try:
-            app_name, final_command = _parse_desktop_file(
+            app_name, final_command, is_terminal = _parse_desktop_file(
                 executable_path, custom_name
             )
         except (OSError, ValueError) as exc:
@@ -523,6 +540,7 @@ def add_open_with_app(
 
         final_command = command_from_executable(executable_path)
         app_name = custom_name or display_name_from_executable(executable_path)
+        is_terminal = is_terminal_app(None, [str(executable_path)])
 
     ensure_apps_config()
     apps = read_open_with_apps() or default_open_with_apps()
@@ -537,7 +555,10 @@ def add_open_with_app(
                 "alreadyExists": True,
             }
 
-    apps.append({"name": app_name, "command": final_command})
+    entry: dict[str, Any] = {"name": app_name, "command": final_command}
+    if is_terminal:
+        entry["terminal"] = True
+    apps.append(entry)
     write_open_with_apps(apps)
 
     log.info(

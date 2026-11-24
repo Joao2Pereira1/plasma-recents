@@ -38,6 +38,7 @@ from open_with_app import (
     open_containing_folder,
     open_path,
 )
+from terminal import open_terminal
 from utils.copy_path import copy_path_result
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items
@@ -138,6 +139,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--open-folder",
         metavar="PATH",
         help="open the target folder or containing folder in file manager",
+    )
+    parser.add_argument(
+        "--open-terminal",
+        metavar="PATH",
+        help="open the target folder or parent directory in a terminal",
     )
     parser.add_argument(
         "--app",
@@ -286,6 +292,15 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.open_folder is not None:
             result = open_containing_folder(args.open_folder)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
+        if args.open_terminal is not None:
+            configured_terminal = load_config().get("terminal") or None
+            result = open_terminal(
+                args.open_terminal,
+                configured_terminal=configured_terminal,
+            )
             emit(result)
             return 0 if result.get("ok") else 1
 
