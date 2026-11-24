@@ -1,0 +1,104 @@
+"""Tests for vscode_logic.extract_items."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from vscode_logic.extract_items import (
+    decode_value,
+    dedupe,
+    extract_items_from_json,
+    find_recent,
+    uri_to_path,
+)
+
+
+def test_uri_to_path_handles_file_uris_and_dicts() -> None:
+    assert uri_to_path("file:///tmp/my%20file.txt") == "/tmp/my file.txt"
+    assert (
+        uri_to_path({"scheme": "file", "fsPath": "/tmp/demo"}) == "/tmp/demo"
+    )
+    assert uri_to_path({"scheme": "vscode-remote", "path": "/x"}) is None
+    assert uri_to_path("") is None
+
+
+def test_decode_value_supports_bytes_and_str() -> None:
+    assert decode_value(b'{"entries": []}') == '{"entries": []}'
+    assert decode_value("hello") == "hello"
+
+
+def test_extract_items_from_json_parses_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "vscode_logic.extract_items.is_path_blacklisted",
+        lambda path: path == "/tmp/ignored.txt",
+    )
+    project_dir = tmp_path / "demo_project"
+    project_dir.mkdir()
+    raw = json.dumps(
+        {
+            "entries": [
+                {"folderUri": project_dir.as_uri()},
+                {"fileUri": "file:///tmp/ignored.txt"},
+            ]
+        }
+    )
+
+    items = extract_items_from_json(raw, "VSCode")
+    assert len(items) == 1
+    assert items[0]["name"] == "demo_project"
+    assert items[0]["path"] == str(project_dir)
+    assert items[0]["kind"] == "folder"
+
+
+def test_dedupe_preserves_first_occurrence() -> None:
+    items = [
+        {"path": "/a", "name": "first"},
+        {"path": "/b", "name": "second"},
+        {"path": "/a", "name": "duplicate"},
+    ]
+    result = dedupe(items)
+    assert [entry["name"] for entry in result] == ["first", "second"]
+
+
+def test_find_recent_reads_sqlite_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "vscode_logic.extract_items.is_path_blacklisted",
+        lambda _path: False,
+    )
+    existing_dir = tmp_path / "repo"
+    existing_dir.mkdir()
+    missing_file = tmp_path / "deleted.py"
+
+    db_path = tmp_path / "state.vscdb"
+    payload = json.dumps(
+        {
+            "entries": [
+                {"folderUri": existing_dir.as_uri()},
+                {"fileUri": missing_file.as_uri()},
+            ]
+        }
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT, value BLOB)")
+        conn.execute(
+            "INSERT INTO ItemTable (key, value) VALUES (?, ?)",
+            ("history.recentlyOpenedPathsList", payload.encode("utf-8")),
+        )
+
+    result = find_recent(
+        limit=10, include_missing=False, db_override=str(db_path)
+    )
+    assert result["ok"] is True
+    assert len(result["items"]) == 1
+    assert result["items"][0]["path"] == str(existing_dir)
+
+    with_missing = find_recent(
+        limit=10, include_missing=True, db_override=str(db_path)
+    )
+    assert len(with_missing["items"]) == 2
