@@ -7,11 +7,15 @@ import pytest
 
 from open_with_app import (
     add_open_with_app,
+    app_supports_path,
     apps_config_path,
+    list_apps_for_path,
     open_containing_folder,
     open_path,
     read_open_with_apps,
     resolve_app_command,
+    supports_mime_type,
+    write_open_with_apps,
 )
 
 
@@ -116,3 +120,38 @@ def test_open_path_and_containing_folder_spawn_process(
     folder_res = open_containing_folder(str(sample))
     assert folder_res["ok"] is True
     assert launched[-1][-1] == str(tmp_path)
+
+
+def test_mime_filtering_and_directory_compatibility(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    write_open_with_apps(
+        [
+            {"name": "VLC", "command": "/usr/bin/vlc", "mime_types": ["video/*"]},
+            {
+                "name": "Dolphin",
+                "command": "/usr/bin/dolphin",
+                "supports_directories": True,
+            },
+            {
+                "name": "Kate",
+                "command": "/usr/bin/kate",
+                "mime_types": ["text/*"],
+            },
+        ]
+    )
+
+    video = tmp_path / "clip.mp4"
+    video.write_text("v", encoding="utf-8")
+    md = tmp_path / "readme.md"
+    md.write_text("# hi", encoding="utf-8")
+    folder = tmp_path / "proj"
+    folder.mkdir()
+
+    assert supports_mime_type({"mime_types": ["video/*"]}, "video/mp4")
+    assert not supports_mime_type({"mime_types": ["video/*"]}, "text/plain")
+    assert app_supports_path({"supports_directories": True}, folder)
+
+    assert [a["name"] for a in list_apps_for_path(str(video))] == ["VLC"]
+    assert [a["name"] for a in list_apps_for_path(str(md))] == ["Kate"]
+    assert [a["name"] for a in list_apps_for_path(str(folder))] == ["Dolphin"]

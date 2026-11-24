@@ -23,15 +23,20 @@ from config_loader import (
     load_config,
     save_config,
 )
+from history import (
+    apply_favorites,
+    build_most_used_items,
+    load_history,
+    toggle_favorite,
+)
 from logger import log
 from open_with_app import (
     add_open_with_app,
     apps_config_path,
-    default_open_with_apps,
     ensure_apps_config,
+    list_apps_for_path,
     open_containing_folder,
     open_path,
-    read_open_with_apps,
 )
 from utils.copy_path import copy_path_result
 import vscode_logic.database_locator as db_locator
@@ -105,6 +110,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="list applications configured in the 'Open With' menu",
     )
     parser.add_argument(
+        "--for-path",
+        metavar="PATH",
+        help="filter and sort --list-apps results for the given item path",
+    )
+    parser.add_argument(
         "--apps-path",
         action="store_true",
         help="show the path to the 'Open With' configuration file",
@@ -155,6 +165,11 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="JSON",
         help="merge JSON object updates into config.json",
     )
+    parser.add_argument(
+        "--toggle-favorite",
+        metavar="PATH",
+        help="pin or unpin a path in history.json favorites",
+    )
     return parser
 
 
@@ -198,17 +213,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.list_apps:
-            ensure_apps_config()
-            current_apps = read_open_with_apps()
+            apps = list_apps_for_path(args.for_path)
             emit(
                 {
                     "ok": True,
                     "appsPath": str(apps_config_path()),
-                    "apps": (
-                        current_apps
-                        if current_apps
-                        else default_open_with_apps()
-                    ),
+                    "apps": apps,
                 }
             )
             return 0
@@ -261,6 +271,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
+        if args.toggle_favorite is not None:
+            result = toggle_favorite(args.toggle_favorite)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
         if args.open is not None:
             log.info(
                 f"Opening target path '{args.open}' using app '{args.app}'"
@@ -300,6 +315,30 @@ def main(argv: list[str] | None = None) -> int:
             excluded_directories=excluded_dirs,
         )
 
+        history = load_history()
+        favorites = history["favorites"]
+        vscode_items = apply_favorites(
+            vscode_items,
+            favorites,
+            include_missing=include_missing,
+            inject_unlisted=False,
+        )
+        recent_files = apply_favorites(
+            recent_files,
+            favorites,
+            expected_kind="file",
+            include_missing=include_missing,
+        )
+        recent_dirs = apply_favorites(
+            recent_dirs,
+            favorites,
+            expected_kind="folder",
+            include_missing=include_missing,
+        )
+        most_used = build_most_used_items(
+            recent_files, recent_dirs, history, limit=limit
+        )
+
         emit(
             {
                 "ok": len(vscode_errors) == 0 or len(vscode_items) > 0,
@@ -308,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
                 "vscode": vscode_items,
                 "recent_files": recent_files,
                 "recent_dirs": recent_dirs,
+                "most_used": most_used,
+                "favorites": favorites,
                 "errors": vscode_errors,
             }
         )

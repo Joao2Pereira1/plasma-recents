@@ -11,6 +11,7 @@ chosen application:
 """
 
 import json
+import mimetypes
 import os
 import shlex
 import shutil
@@ -18,6 +19,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from history import record_app_usage, sort_apps_by_usage
 from logger import log
 from vscode_logic.vscode_registry import VSCODE_REGISTRY, get_vscode_commands
 
@@ -134,9 +136,28 @@ def apps_config_path() -> Path:
 # Return the default list of applications for apps.json.
 def default_open_with_apps() -> list[dict[str, Any]]:
     return [
-        {"name": "Default System Handler", "command": "/usr/bin/xdg-open"},
-        {"name": "Kate", "command": "/usr/bin/kate"},
-        {"name": "VSCode", "command": "/usr/bin/code -r"},
+        {
+            "name": "Default System Handler",
+            "command": "/usr/bin/xdg-open",
+            "supports_directories": True,
+            "mime_types": ["*/*"],
+        },
+        {
+            "name": "Kate",
+            "command": "/usr/bin/kate",
+            "mime_types": [
+                "text/*",
+                "application/json",
+                "application/xml",
+                "application/x-shellscript",
+            ],
+        },
+        {
+            "name": "VSCode",
+            "command": "/usr/bin/code -r",
+            "supports_directories": True,
+            "mime_types": ["text/*", "application/*"],
+        },
     ]
 
 
@@ -262,6 +283,86 @@ def resolve_app_command(app: str) -> list[str]:
     return _default_open_command()
 
 
+EXTRA_MIME_TYPES: dict[str, str] = {
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".qml": "text/plain",
+    ".toml": "text/plain",
+    ".yaml": "text/yaml",
+    ".yml": "text/yaml",
+    ".ts": "text/plain",
+    ".tsx": "text/plain",
+}
+
+
+# Determine the MIME type of a file path using stdlib + code extensions.
+def get_mime_type(path: str) -> str | None:
+    mime_type, _ = mimetypes.guess_type(path)
+    if mime_type:
+        return mime_type
+    return EXTRA_MIME_TYPES.get(Path(path).suffix.lower())
+
+
+def supports_mime_type(app: dict[str, Any], mime_type: str | None) -> bool:
+    """Return True if an app entry supports the given MIME type."""
+    mime_types = app.get("mime_types")
+    if not isinstance(mime_types, list) or not mime_types:
+        return True
+    if "*/*" in mime_types:
+        return True
+    if not mime_type:
+        return True
+
+    for supported in mime_types:
+        if not isinstance(supported, str):
+            continue
+        if supported.endswith("/*") and mime_type.startswith(supported[:-1]):
+            return True
+        if supported == mime_type:
+            return True
+    return False
+
+
+def app_supports_path(app: dict[str, Any], target_path: Path) -> bool:
+    """Check whether an app configuration is compatible with target_path."""
+    if target_path.is_dir():
+        if "supports_directories" in app:
+            return bool(app["supports_directories"])
+        mime_types = app.get("mime_types")
+        if isinstance(mime_types, list) and mime_types:
+            return "*/*" in mime_types or "inode/directory" in mime_types
+        return True
+
+    mime_types = app.get("mime_types")
+    if not isinstance(mime_types, list) or not mime_types:
+        if app.get("supports_directories") is True and "mime_types" not in app:
+            return False
+        return True
+    return supports_mime_type(app, get_mime_type(str(target_path)))
+
+
+def list_apps_for_path(target_path: str | None = None) -> list[dict[str, Any]]:
+    """List apps filtered by compatibility and sorted by usage frequency."""
+    ensure_apps_config()
+    apps = read_open_with_apps() or default_open_with_apps()
+    if not target_path:
+        return apps
+
+    expanded = Path(target_path).expanduser()
+    compatible = [app for app in apps if app_supports_path(app, expanded)]
+    return sort_apps_by_usage(compatible, str(expanded))
+
+
+def _find_configured_app(app: str) -> dict[str, Any] | None:
+    app_lower = app.strip().lower()
+    for entry in read_open_with_apps():
+        entry_name = str(entry.get("name", "")).strip().lower()
+        entry_cmd = str(entry.get("command", "")).strip().lower()
+        if app_lower in {entry_name, entry_cmd}:
+            return entry
+    return None
+
+
 def _is_vscode_command(app: str, command: list[str]) -> bool:
     vscode_cmds = get_vscode_commands()
     if app.strip().lower() in vscode_cmds:
@@ -284,6 +385,13 @@ def open_path(path: str, app: str) -> dict[str, Any]:
         log.warning(msg)
         return {"ok": False, "error": msg, "missing": True}
 
+    configured_app = _find_configured_app(app)
+    if configured_app and not app_supports_path(configured_app, target_path):
+        app_label = configured_app.get("name", app)
+        msg = f"Application '{app_label}' does not support this item type."
+        log.warning(msg)
+        return {"ok": False, "error": msg}
+
     target = str(target_path)
     command = list(resolve_app_command(app))
 
@@ -304,6 +412,7 @@ def open_path(path: str, app: str) -> dict[str, Any]:
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        record_app_usage(target, app)
         return {"ok": True, "command": command}
     except OSError as exc:
         log.error(f"Could not open '{target}' with {app}: {exc}")

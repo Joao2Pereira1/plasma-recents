@@ -85,3 +85,15 @@ def test_config_cli_get_and_set_updates_default_payload(
     assert main([]) == 0
     default_payload = json.loads(capsys.readouterr().out)
     assert default_payload["config"]["max_items"] == 12
+
+
+def test_toggle_favorite_cli(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    note = tmp_path / "todo.md"
+    note.write_text("x", encoding="utf-8")
+
+    assert main(["--toggle-favorite", str(note)]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["ok"] is True
+    assert res["favorite"] is True
