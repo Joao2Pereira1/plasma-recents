@@ -2,45 +2,25 @@
 
 """Application registry and launcher for the "Open With" menu.
 
-Handles everything related to opening a recent file/folder with a chosen
-application:
-- Known VS Code variants and generic desktop apps (name/command resolution)
-- Persisted user configuration (apps.json) — read, write, ensure defaults
+Handles everything related to opening a recent file or folder with a
+chosen application:
+- Persisted user configuration (apps.json) — read, write, defaults
 - Registering new apps, including parsing .desktop launcher files
-- Resolving a short app id or free-form command into a safe argv list
-- Spawning the detached process that actually opens the target
-
-apps.json is a file structured like this:
-
-{
-    "apps": [
-        {
-            "name": "Default System Handler",
-            "command": "/usr/bin/xdg-open"
-        },
-        {
-            "name": "Kate",
-            "command": "/usr/bin/kate"
-        },
-        ...
-    ]
-}
+- Resolving an app identifier or command string into an argv list
+- Validating target existence and spawning a detached process
 """
 
 import json
 import os
-from pathlib import Path
-from typing import Any
-import sys
 import shlex
-from logger import log
 import shutil
 import subprocess
+from pathlib import Path
+from typing import Any
 
-
+from logger import log
 from vscode_logic.vscode_registry import VSCODE_REGISTRY, get_vscode_commands
 
-# General known applications mapping
 GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     # Text Editors / IDEs
     "subl": ("Sublime Text", None),
@@ -81,7 +61,7 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     "nnn": ("nnn", None),
     "spacefm": ("SpaceFM", None),
     "caja": ("Caja", None),
-    # Multimedia (.mp4 .mov)
+    # Multimedia
     "vlc": ("VLC Media Player", None),
     "gimp": ("GIMP", None),
     "mpv": ("mpv", None),
@@ -101,7 +81,7 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     "feh": ("feh", None),
     "shotwell": ("Shotwell", None),
     "digikam": ("digiKam", None),
-    # Browsers (open HTML, PDFs, etc.)
+    # Browsers
     "brave": ("Brave Browser", None),
     "chrome": ("Google Chrome", None),
     "chromium": ("Chromium", None),
@@ -113,7 +93,7 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     "konqueror": ("Konqueror", None),
     "microsoft-edge": ("Microsoft Edge", None),
     "librewolf": ("LibreWolf", None),
-    # Office / Documentos
+    # Office / Documents
     "libreoffice": ("LibreOffice", None),
     "libreoffice-writer": ("LibreOffice Writer", None),
     "libreoffice-calc": ("LibreOffice Calc", None),
@@ -125,7 +105,7 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     "obsidian": ("Obsidian", None),
     "typora": ("Typora", None),
     "joplin": ("Joplin", None),
-    # Zippers
+    # Archivers
     "ark": ("Ark", None),
     "file-roller": ("File Roller", None),
     "xarchiver": ("Xarchiver", None),
@@ -138,19 +118,21 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     "xdg-open": ("Default System Handler", None),
 }
 
-# Configuration storage (apps.json: read / write / ensure defaults)
-# ---------------------------------------------------------------------------
+
+def _xdg_config_home() -> Path:
+    raw = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
+    return Path(raw).expanduser()
 
 
+# Return the path to the widget's apps.json file, creating its parent dir.
 def apps_config_path() -> Path:
-    """Return the Path to the applications configuration file aligned with the widget."""
-    config_dir = Path("~/.config/recents-tracker-widget").expanduser()  # ~ -> /home/usr
+    config_dir = _xdg_config_home() / "recents-tracker-widget"
     config_dir.mkdir(parents=True, exist_ok=True)
     return config_dir / "apps.json"
 
 
-def default_open_with_apps() -> list[dict[str, str]]:
-    """Default apps added when apps.json is created."""
+# Return the default list of applications for apps.json.
+def default_open_with_apps() -> list[dict[str, Any]]:
     return [
         {"name": "Default System Handler", "command": "/usr/bin/xdg-open"},
         {"name": "Kate", "command": "/usr/bin/kate"},
@@ -158,80 +140,56 @@ def default_open_with_apps() -> list[dict[str, str]]:
     ]
 
 
+# Ensure apps.json exists and is populated if missing or empty.
 def ensure_apps_config() -> Path:
-    """
-    Ensure apps.json exists using structural guidelines from open_with_app.
-    Return: path to apps.json"""
     path = apps_config_path()
-
-    # If apps.json is empty, it adds default apps
     if not path.exists() or path.stat().st_size == 0:
         write_open_with_apps(default_open_with_apps())
     return path
 
 
+# Write the given application list to apps.json under the "apps" key.
 def write_open_with_apps(apps: list[dict[str, Any]]) -> None:
-    """Write the updated apps list back to the configuration file inside the 'apps' key."""
     config_path = apps_config_path()
     try:
         payload = {"apps": apps}
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=4, ensure_ascii=False)
-    except IOError as e:
-        print(f"Failed to write configuration: {e}", file=sys.stderr)
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=4, ensure_ascii=False)
+    except OSError as exc:
+        log.error(f"Failed to write apps configuration '{config_path}': {exc}")
 
 
 def read_open_with_apps() -> list[dict[str, Any]]:
-    """
-    Read and parse the registered apps from the configuration file wrapping key.
-    Return: list of dictionaries that includes app name and the respective command"""
+    """Read registered applications from apps.json without deleting it."""
     config_path = apps_config_path()
-    if not config_path.exists():
-        return []
-
-    if config_path.stat().st_size == 0:
-        try:
-            config_path.unlink()
-        except OSError:
-            pass
+    if not config_path.exists() or config_path.stat().st_size == 0:
         return []
 
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-
-            if isinstance(data, dict) and "apps" in data:
-                return data["apps"]
-            if isinstance(data, list):
-                return data
-            return []
-    except (json.JSONDecodeError, IOError):
-        try:
-            config_path.unlink()
-        except OSError:
-            pass
+        with open(config_path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (json.JSONDecodeError, OSError) as exc:
+        log.error(
+            f"Failed to read apps configuration '{config_path}': {exc}"
+        )
         return []
 
-
-# Name/command resolution for a given executable
-# ---------------------------------------------------------------------------
+    if isinstance(data, dict) and isinstance(data.get("apps"), list):
+        return [item for item in data["apps"] if isinstance(item, dict)]
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return []
 
 
 def command_from_executable(executable_path: Path) -> str:
-    """
-    Return the formatted command string, prioritizing custom arguments from registries.
-    Example: Path("/usr/bin/code") -> "/usr/bin/code --new-window".
-    """
-
+    """Build a command string with default flags for known executables."""
     executable = str(executable_path)
     exe_name = executable_path.name
 
-    # Check if it's a known VSCode variant first
     if exe_name in get_vscode_commands():
         args = VSCODE_REGISTRY.get(exe_name, {}).get("default_args", [])
         return f"{executable} {' '.join(args)}".strip()
 
-    # Check if it's a generic system app
     app_info = GENERIC_KNOWN_APPS.get(exe_name)
     if app_info and app_info[1]:
         return f"{executable} {app_info[1]}"
@@ -240,77 +198,101 @@ def command_from_executable(executable_path: Path) -> str:
 
 
 def display_name_from_executable(executable_path: Path) -> str:
-    """
-    Build a readable application name checking all registered apps.
-    Example: /usr/bin/code-insiders -> "Visual Studio Code Insiders"""
+    """Return a human-friendly display name for an executable path."""
     exe_name = executable_path.name
 
-    # Check VSCode registry
     if exe_name in get_vscode_commands():
-        return VSCODE_REGISTRY.get(exe_name, {}).get("label", exe_name)
+        return str(VSCODE_REGISTRY.get(exe_name, {}).get("label", exe_name))
 
-    # Check generic system apps registry
     app_info = GENERIC_KNOWN_APPS.get(exe_name)
     return app_info[0] if app_info else exe_name
 
 
-def resolve_app_command(app: str) -> list[str]:
-    """
-    Resolve a short app identifier or command string into a dynamic process list.
-    Examples:
-        "code" -> ["/usr/bin/code"]
-        "default" -> ["/usr/bin/xdg-open"]
-        "gimp %f" -> ["/usr/bin/gimp"]"""
+def _is_valid_command(parts: list[str]) -> bool:
+    if not parts:
+        return False
+    binary = parts[0]
+    if Path(binary).is_absolute() and Path(binary).exists():
+        return True
+    return shutil.which(binary) is not None
 
+
+def _default_open_command() -> list[str]:
+    return [shutil.which("xdg-open") or "/usr/bin/xdg-open"]
+
+
+def _resolve_from_apps_config(app_lower: str) -> list[str] | None:
+    for entry in read_open_with_apps():
+        entry_name = str(entry.get("name", "")).strip().lower()
+        entry_cmd = str(entry.get("command", "")).strip()
+        if not entry_cmd:
+            continue
+        if app_lower in {entry_name, entry_cmd.lower()}:
+            parts = shlex.split(entry_cmd)
+            if _is_valid_command(parts):
+                return parts
+    return None
+
+
+def resolve_app_command(app: str) -> list[str]:
+    """Resolve an app name, alias, or command string into an argv list."""
     app = app.strip()
     if not app or app.lower() in {"default", "xdg-open"}:
-        return ["/usr/bin/xdg-open"]
+        return _default_open_command()
 
     lower = app.lower()
-    app_id_to_command = get_vscode_commands()
+    configured = _resolve_from_apps_config(lower)
+    if configured:
+        return configured
 
+    app_id_to_command = get_vscode_commands()
     if lower in app_id_to_command:
-        command = app_id_to_command[lower]
-        base_exe = command[0]
-        if Path(base_exe).is_absolute() and Path(base_exe).exists():
-            return command
-        if shutil.which(base_exe):
+        command = list(app_id_to_command[lower])
+        if _is_valid_command(command):
             return command
 
     parts = shlex.split(app)
-    if parts:
-        if shutil.which(parts[0]) or (
-            Path(parts[0]).is_absolute() and Path(parts[0]).exists()
-        ):
-            return parts
+    if _is_valid_command(parts):
+        return parts
 
     log.warning(
-        f"Could not resolve requested application '{app}'; falling back to xdg-open."
+        f"Could not resolve requested application '{app}'; "
+        "falling back to xdg-open."
     )
-    # Fallback
-    return ["/usr/bin/xdg-open"]
+    return _default_open_command()
 
 
-# Execution ("open with")
-# ---------------------------------------------------------------------------
+def _is_vscode_command(app: str, command: list[str]) -> bool:
+    vscode_cmds = get_vscode_commands()
+    if app.strip().lower() in vscode_cmds:
+        return True
+    if command:
+        return Path(command[0]).name.lower() in vscode_cmds
+    return False
 
 
 def open_path(path: str, app: str) -> dict[str, Any]:
-    """
-    Open the given file path using the specified application.
+    """Validate target existence and launch it with the requested app."""
+    if not isinstance(path, str) or not path.strip():
+        msg = "No path provided."
+        log.warning(msg)
+        return {"ok": False, "error": msg}
 
-    The application is started as a detached process so the caller
-    does not have to wait for it to finish."""
-    target = str(Path(path).expanduser())
-    command = resolve_app_command(app)
+    target_path = Path(path).expanduser()
+    if not target_path.exists():
+        msg = f"Item no longer exists: {target_path}"
+        log.warning(msg)
+        return {"ok": False, "error": msg, "missing": True}
 
-    print(target, command)
+    target = str(target_path)
+    command = list(resolve_app_command(app))
 
-    # Open VS Code projects/folders in a new window.
-    if app.lower() in get_vscode_commands() and Path(target).is_dir():
-        # remove -r (reuse) argument to open project in new window
-        command.remove("-r")
-        command = [*command, "--new-window"]
+    # Open VS Code projects/folders in a new window rather than reusing.
+    if _is_vscode_command(app, command) and target_path.is_dir():
+        if "-r" in command:
+            command.remove("-r")
+        if "--new-window" not in command:
+            command.append("--new-window")
 
     command.append(target)
 
@@ -323,30 +305,79 @@ def open_path(path: str, app: str) -> dict[str, Any]:
             start_new_session=True,
         )
         return {"ok": True, "command": command}
-    except Exception as exc:
+    except OSError as exc:
         log.error(f"Could not open '{target}' with {app}: {exc}")
         return {"ok": False, "error": str(exc), "command": command}
 
 
-# Registering new apps in the menu
-# ---------------------------------------------------------------------------
+def open_containing_folder(path: str) -> dict[str, Any]:
+    """Open the target folder, or the parent folder when given a file."""
+    if not isinstance(path, str) or not path.strip():
+        return {"ok": False, "error": "No path provided."}
+
+    target_path = Path(path).expanduser()
+    if not target_path.exists():
+        msg = f"Item no longer exists: {target_path}"
+        log.warning(msg)
+        return {"ok": False, "error": msg, "missing": True}
+
+    folder = target_path if target_path.is_dir() else target_path.parent
+    return open_path(str(folder), "default")
 
 
-def add_open_with_app(executable: str, name: str | None = None) -> dict[str, Any]:
-    """
-    Add a verified application or parse a .desktop file into the menu configuration.
+def _parse_desktop_file(
+    desktop_path: Path, custom_name: str | None
+) -> tuple[str, str]:
+    exec_line = ""
+    desktop_name = ""
+    in_desktop_entry = False
 
-    Workflow:
-    1. Starts by launching kde default apps directory: /usr/share/applications/
-    2. Then from the .desktop file it extracts the Exec= and Name=
-    3. It removes custom arguments like %F %U ... and verifies if the binary exists
-    4. Finally add app to apps.json and launches app immediately.
+    with open(desktop_path, "r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.strip()
+            if line.startswith("["):
+                in_desktop_entry = line == "[Desktop Entry]"
+                continue
+            if not in_desktop_entry and (exec_line or desktop_name):
+                continue
+            if line.startswith("Exec=") and not exec_line:
+                exec_line = line[5:].strip()
+            elif line.startswith("Name=") and not desktop_name:
+                desktop_name = line[5:].strip()
 
-    Examples:
-        add_open_with_app("/usr/share/applications/gimp.desktop")
-        add_open_with_app("/usr/bin/code", name="VS Code")
-    """
+    if not exec_line:
+        raise ValueError("Invalid .desktop file: Exec line missing.")
 
+    clean_args = [
+        part for part in shlex.split(exec_line) if not part.startswith("%")
+    ]
+    if not clean_args:
+        raise ValueError("Could not parse a valid command from .desktop file.")
+
+    resolved_exe = shutil.which(clean_args[0])
+    if not resolved_exe:
+        exe_candidate = Path(clean_args[0])
+        if exe_candidate.is_file() and os.access(exe_candidate, os.X_OK):
+            resolved_exe = str(exe_candidate)
+
+    if not resolved_exe:
+        raise ValueError(
+            f"Application binary '{clean_args[0]}' not found in system PATH."
+        )
+
+    command_str = " ".join([resolved_exe] + clean_args[1:])
+    app_name = (
+        custom_name
+        or desktop_name
+        or display_name_from_executable(Path(resolved_exe))
+    )
+    return app_name, command_str
+
+
+def add_open_with_app(
+    executable: str, name: str | None = None
+) -> dict[str, Any]:
+    """Validate an executable or .desktop file and persist it in apps.json."""
     executable_path = Path(executable).expanduser()
 
     if not executable_path.exists():
@@ -359,72 +390,53 @@ def add_open_with_app(executable: str, name: str | None = None) -> dict[str, Any
         log.warning(msg)
         return {"ok": False, "error": msg}
 
-    app_name = name.strip() if isinstance(name, str) and name.strip() else None
-    final_command_str = ""
+    custom_name = (
+        name.strip() if isinstance(name, str) and name.strip() else None
+    )
 
-    # Parse .desktop file
     if executable_path.suffix == ".desktop":
         try:
-            exec_line = ""
-            desktop_name = ""
-
-            with open(executable_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.startswith("Exec="):
-                        exec_line = line.replace("Exec=", "").strip()
-                    elif line.startswith("Name=") and not desktop_name:
-                        desktop_name = line.replace("Name=", "").strip()
-
-            if not exec_line:
-                msg = "Invalid .desktop file: Exec line missing."
-                log.warning(f"{msg} ({executable_path})")
-                return {"ok": False, "error": msg}
-
-            clean_args = [
-                part for part in shlex.split(exec_line) if not part.startswith("%")
-            ]
-
-            if not clean_args:
-                msg = "Could not parse a valid command from .desktop file."
-                log.warning(f"{msg} ({executable_path})")
-                return {"ok": False, "error": msg}
-
-            resolved_exe = shutil.which(clean_args[0])
-            if not resolved_exe:
-                msg = f"Application binary '{clean_args[0]}' not found in system PATH."
-                log.warning(msg)
-                return {"ok": False, "error": msg}
-
-            final_command_str = " ".join([resolved_exe] + clean_args[1:])
-
-            if not app_name:
-                app_name = (
-                    desktop_name
-                    if desktop_name
-                    else display_name_from_executable(Path(resolved_exe))
-                )
-
-        except Exception as e:
-            msg = f"Failed to parse .desktop file: {str(e)}"
-            log.error(msg)
+            app_name, final_command = _parse_desktop_file(
+                executable_path, custom_name
+            )
+        except (OSError, ValueError) as exc:
+            msg = f"Failed to parse .desktop file: {exc}"
+            log.warning(f"{msg} ({executable_path})")
             return {"ok": False, "error": msg}
-
-    # Binary file path
     else:
         if not os.access(executable_path, os.X_OK):
-            msg = f"The file does not have execute permission: {executable_path}"
+            msg = (
+                f"The file does not have execute permission: "
+                f"{executable_path}"
+            )
             log.warning(msg)
             return {"ok": False, "error": msg}
 
-        final_command_str = command_from_executable(executable_path)
-        if not app_name:
-            app_name = display_name_from_executable(executable_path)
+        final_command = command_from_executable(executable_path)
+        app_name = custom_name or display_name_from_executable(executable_path)
+
+    ensure_apps_config()
+    apps = read_open_with_apps() or default_open_with_apps()
+
+    for existing in apps:
+        if existing.get("command") == final_command:
+            return {
+                "ok": True,
+                "name": existing.get("name", app_name),
+                "command": final_command,
+                "apps": apps,
+                "alreadyExists": True,
+            }
+
+    apps.append({"name": app_name, "command": final_command})
+    write_open_with_apps(apps)
 
     log.info(
-        f"Successfully registered application '{app_name}' with command: '{final_command_str}'"
+        f"Registered application '{app_name}' with command: '{final_command}'"
     )
     return {
         "ok": True,
         "name": app_name,
-        "command": final_command_str,
+        "command": final_command,
+        "apps": apps,
     }

@@ -1,17 +1,31 @@
 """Tests for open_with_app module."""
 
+import json
 from pathlib import Path
 
-from open_with_app import resolve_app_command
+import pytest
+
+from open_with_app import (
+    add_open_with_app,
+    apps_config_path,
+    open_containing_folder,
+    open_path,
+    read_open_with_apps,
+    resolve_app_command,
+)
 
 
-def test_resolve_app_command_defaults_to_xdg_open() -> None:
-    assert resolve_app_command("") == ["/usr/bin/xdg-open"]
-    assert resolve_app_command("default") == ["/usr/bin/xdg-open"]
-    assert resolve_app_command("xdg-open") == ["/usr/bin/xdg-open"]
+def test_resolve_app_command_defaults_to_xdg_open(
+    isolated_home: Path,
+) -> None:
+    assert Path(resolve_app_command("")[0]).name == "xdg-open"
+    assert Path(resolve_app_command("default")[0]).name == "xdg-open"
+    assert Path(resolve_app_command("xdg-open")[0]).name == "xdg-open"
 
 
-def test_resolve_app_command_handles_valid_binary(tmp_path: Path) -> None:
+def test_resolve_app_command_handles_valid_binary(
+    isolated_home: Path, tmp_path: Path
+) -> None:
     fake_bin = tmp_path / "my-editor"
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     fake_bin.chmod(0o755)
@@ -20,3 +34,85 @@ def test_resolve_app_command_handles_valid_binary(tmp_path: Path) -> None:
         str(fake_bin),
         "--wait",
     ]
+
+
+def test_read_open_with_apps_preserves_invalid_json(
+    isolated_home: Path,
+) -> None:
+    cfg = apps_config_path()
+    cfg.write_text("{invalid json", encoding="utf-8")
+
+    apps = read_open_with_apps()
+    assert apps == []
+    assert cfg.exists()
+    assert cfg.read_text(encoding="utf-8") == "{invalid json"
+
+
+def test_add_open_with_app_persists_binary_and_desktop_entry(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    fake_bin = tmp_path / "custom-ed"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+
+    res = add_open_with_app(str(fake_bin), name="Custom Editor")
+    assert res["ok"] is True
+    assert any(app["name"] == "Custom Editor" for app in res["apps"])
+
+    persisted = json.loads(apps_config_path().read_text(encoding="utf-8"))
+    assert any(
+        app["command"] == str(fake_bin) for app in persisted["apps"]
+    )
+
+    # Duplicate command should not create duplicate entry.
+    res_dup = add_open_with_app(str(fake_bin))
+    assert res_dup["ok"] is True
+    assert res_dup["alreadyExists"] is True
+    assert len(read_open_with_apps()) == len(persisted["apps"])
+
+    fake_bin_2 = tmp_path / "desk-ed"
+    fake_bin_2.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin_2.chmod(0o755)
+    desktop = tmp_path / "custom.desktop"
+    desktop.write_text(
+        f"[Desktop Entry]\nName=DeskEd\nExec={fake_bin_2} %F\n",
+        encoding="utf-8",
+    )
+    res_desktop = add_open_with_app(str(desktop))
+    assert res_desktop["ok"] is True
+    assert res_desktop["name"] == "DeskEd"
+
+
+def test_open_path_rejects_missing_and_empty_paths(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty_res = open_path("", "default")
+    assert empty_res["ok"] is False
+
+    missing_res = open_path(str(tmp_path / "missing.txt"), "default")
+    assert missing_res["ok"] is False
+    assert missing_res["missing"] is True
+    assert "no longer exists" in missing_res["error"].lower()
+    assert capsys.readouterr().out == ""
+
+
+def test_open_path_and_containing_folder_spawn_process(
+    isolated_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launched: list[list[str]] = []
+
+    def fake_popen(cmd: list[str], **_kwargs: object) -> None:
+        launched.append(cmd)
+
+    monkeypatch.setattr("open_with_app.subprocess.Popen", fake_popen)
+
+    sample = tmp_path / "readme.md"
+    sample.write_text("hi", encoding="utf-8")
+
+    res = open_path(str(sample), "default")
+    assert res["ok"] is True
+    assert launched[-1][-1] == str(sample)
+
+    folder_res = open_containing_folder(str(sample))
+    assert folder_res["ok"] is True
+    assert launched[-1][-1] == str(tmp_path)
