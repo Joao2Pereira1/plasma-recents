@@ -57,6 +57,14 @@ PlasmoidItem {
     property int visibleLimit: 16
     property int totalFilteredCount: 0
 
+    readonly property int visibleTabCount: Math.max(
+        1,
+        (widgetConfig.show_vscode_tab !== false ? 1 : 0)
+        + (widgetConfig.show_files_tab !== false ? 1 : 0)
+        + (widgetConfig.show_directories_tab !== false ? 1 : 0)
+        + (widgetConfig.show_most_used_tab !== false ? 1 : 0)
+    )
+
     // Context menu target metadata
     property string contextItemPath: ""
     property string contextItemKind: "file"
@@ -785,10 +793,15 @@ PlasmoidItem {
     // ------------------------------------------------------------------
 
     fullRepresentation: Item {
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 22
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 20
+        id: fullRoot
+
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 16
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 16
         Layout.preferredWidth: Kirigami.Units.gridUnit * 32
         Layout.preferredHeight: Kirigami.Units.gridUnit * 34
+
+        readonly property bool isNarrow: width < Kirigami.Units.gridUnit * 25
+        readonly property bool isCompactActions: width < Kirigami.Units.gridUnit * 22
 
         ColumnLayout {
             anchors.fill: parent
@@ -803,6 +816,7 @@ PlasmoidItem {
                     text: "Recents Tracker"
                     font.bold: true
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.2
+                    elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
 
@@ -819,6 +833,11 @@ PlasmoidItem {
                 Controls.Button {
                     text: "Refresh"
                     icon.name: "view-refresh"
+                    display: fullRoot.isNarrow
+                        ? Controls.AbstractButton.IconOnly
+                        : Controls.AbstractButton.TextBesideIcon
+                    Controls.ToolTip.visible: fullRoot.isNarrow && hovered
+                    Controls.ToolTip.text: "Refresh"
                     onClicked: {
                         refresh(true)
                         loadOpenWithApps(null, null)
@@ -843,6 +862,7 @@ PlasmoidItem {
             PlasmaComponents.TabBar {
                 id: tabBar
                 Layout.fillWidth: true
+                clip: true
 
                 Component.onCompleted: currentIndex = root.currentTabIndex
 
@@ -866,22 +886,22 @@ PlasmoidItem {
                 PlasmaComponents.TabButton {
                     text: "VS Code"
                     visible: root.widgetConfig.show_vscode_tab !== false
-                    width: visible ? implicitWidth : 0
+                    width: visible ? Math.max(implicitWidth, tabBar.width / root.visibleTabCount) : 0
                 }
                 PlasmaComponents.TabButton {
                     text: "Files"
                     visible: root.widgetConfig.show_files_tab !== false
-                    width: visible ? implicitWidth : 0
+                    width: visible ? Math.max(implicitWidth, tabBar.width / root.visibleTabCount) : 0
                 }
                 PlasmaComponents.TabButton {
                     text: "Folders"
                     visible: root.widgetConfig.show_directories_tab !== false
-                    width: visible ? implicitWidth : 0
+                    width: visible ? Math.max(implicitWidth, tabBar.width / root.visibleTabCount) : 0
                 }
                 PlasmaComponents.TabButton {
                     text: "Most Used"
                     visible: root.widgetConfig.show_most_used_tab !== false
-                    width: visible ? implicitWidth : 0
+                    width: visible ? Math.max(implicitWidth, tabBar.width / root.visibleTabCount) : 0
                 }
             }
 
@@ -915,6 +935,7 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
+                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
 
                 ListView {
                     id: listView
@@ -981,10 +1002,11 @@ PlasmoidItem {
                                     font.bold: true
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: Kirigami.Units.gridUnit * 4
                                 }
 
                                 PlasmaComponents.Label {
-                                    visible: model.display_time.length > 0
+                                    visible: !fullRoot.isNarrow && model.display_time.length > 0
                                     text: model.display_time
                                     opacity: 0.6
                                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
@@ -1030,23 +1052,40 @@ PlasmoidItem {
                                 }
                             }
 
-                            // Full path
-                            PlasmaComponents.Label {
-                                Layout.fillWidth: true
-                                text: model.display_path
-                                opacity: 0.5
-                                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
-                                elide: Text.ElideLeft
-                                maximumLineCount: 1
-                            }
-
-                            // Action buttons
+                            // Full path (+ relative timestamp when narrow)
                             RowLayout {
                                 Layout.fillWidth: true
 
+                                PlasmaComponents.Label {
+                                    Layout.fillWidth: true
+                                    text: model.display_path
+                                    opacity: 0.5
+                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
+                                    elide: Text.ElideLeft
+                                    maximumLineCount: 1
+                                }
+
+                                PlasmaComponents.Label {
+                                    visible: fullRoot.isNarrow && model.display_time.length > 0
+                                    text: model.display_time
+                                    opacity: 0.6
+                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+                                }
+                            }
+
+                            // Responsive wrapping action buttons
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+
                                 Controls.Button {
-                                    text: tabBar.currentIndex === 0 ? "Open in Code" : "Open"
-                                    icon.name: tabBar.currentIndex === 0 ? "vscode" : "document-open"
+                                    text: root.currentTabIndex === 0 ? "Open in Code" : "Open"
+                                    icon.name: root.currentTabIndex === 0 ? "vscode" : "document-open"
+                                    display: fullRoot.isCompactActions
+                                        ? Controls.AbstractButton.IconOnly
+                                        : Controls.AbstractButton.TextBesideIcon
+                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
+                                    Controls.ToolTip.text: text
                                     onClicked: {
                                         root.openItemPrimary(model.display_path, model.display_exists)
                                     }
@@ -1056,6 +1095,11 @@ PlasmoidItem {
                                     id: openWithButton
                                     text: "Open with..."
                                     icon.name: "system-run"
+                                    display: fullRoot.isCompactActions
+                                        ? Controls.AbstractButton.IconOnly
+                                        : Controls.AbstractButton.TextBesideIcon
+                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
+                                    Controls.ToolTip.text: text
                                     onClicked: root.showOpenWithMenu(
                                         model.display_path,
                                         openWithButton,
@@ -1067,6 +1111,11 @@ PlasmoidItem {
                                     id: terminalButton
                                     text: "Terminal"
                                     icon.name: "utilities-terminal"
+                                    display: fullRoot.isCompactActions
+                                        ? Controls.AbstractButton.IconOnly
+                                        : Controls.AbstractButton.TextBesideIcon
+                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
+                                    Controls.ToolTip.text: text
                                     onClicked: root.openInTerminal(
                                         model.display_path,
                                         model.display_exists
@@ -1077,6 +1126,11 @@ PlasmoidItem {
                                     id: copyPathButton
                                     text: "Copy path"
                                     icon.name: "edit-copy"
+                                    display: fullRoot.isCompactActions
+                                        ? Controls.AbstractButton.IconOnly
+                                        : Controls.AbstractButton.TextBesideIcon
+                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
+                                    Controls.ToolTip.text: text
                                     onClicked: root.copyPath(model.display_path)
                                 }
                             }

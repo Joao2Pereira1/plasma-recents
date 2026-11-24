@@ -8,6 +8,8 @@ import org.kde.plasma.plasma5support as Plasma5Support
 Controls.ScrollView {
     id: configPage
 
+    Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+
     property bool unsavedChanges: false
     property string configFilePath: ""
     property string appsFilePath: ""
@@ -296,8 +298,10 @@ Controls.ScrollView {
             }
         }
 
-        RowLayout {
+        Flow {
             Kirigami.FormData.label: "Configuration files:"
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
 
             Controls.Button {
                 text: "Open config.json"
