@@ -1,0 +1,61 @@
+"""Tests for config_loader module."""
+
+import json
+from pathlib import Path
+
+from config_loader import (
+    DEFAULT_CONFIG,
+    config_path,
+    ensure_config,
+    load_config,
+    save_config,
+    validate_config,
+)
+
+
+def test_load_config_returns_defaults_when_missing(
+    isolated_home: Path,
+) -> None:
+    loaded = load_config()
+    assert loaded == DEFAULT_CONFIG
+
+
+def test_load_config_preserves_invalid_json_and_uses_defaults(
+    isolated_home: Path,
+) -> None:
+    path = config_path()
+    path.write_text("{bad json", encoding="utf-8")
+
+    loaded = load_config()
+    assert loaded == DEFAULT_CONFIG
+    assert path.read_text(encoding="utf-8") == "{bad json"
+
+
+def test_validate_config_rejects_invalid_types() -> None:
+    validated = validate_config(
+        {
+            "max_items": True,  # bool must not pass as int
+            "page_size": -5,
+            "show_missing_files": "yes",
+            "excluded_directories": ["~/Downloads", 123, "  "],
+            "vscode_db_path": "  /tmp/state.vscdb  ",
+        }
+    )
+    assert validated["max_items"] == DEFAULT_CONFIG["max_items"]
+    assert validated["page_size"] == DEFAULT_CONFIG["page_size"]
+    assert validated["show_missing_files"] is False
+    assert validated["excluded_directories"] == ["~/Downloads"]
+    assert validated["vscode_db_path"] == "/tmp/state.vscdb"
+
+
+def test_save_and_ensure_config_persist_values(isolated_home: Path) -> None:
+    ensure_path = ensure_config()
+    assert ensure_path.is_file()
+
+    saved = save_config({"max_items": 25, "show_vscode_tab": False})
+    assert saved["max_items"] == 25
+    assert saved["show_vscode_tab"] is False
+
+    raw = json.loads(ensure_path.read_text(encoding="utf-8"))
+    assert raw["max_items"] == 25
+    assert load_config()["show_vscode_tab"] is False

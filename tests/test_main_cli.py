@@ -68,3 +68,20 @@ def test_copy_path_empty_returns_json_error(
     assert exit_code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
+
+
+def test_config_cli_get_and_set_updates_default_payload(
+    isolated_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--set-config", '{"max_items": 12, "show_vscode_tab": false}']) == 0
+    set_payload = json.loads(capsys.readouterr().out)
+    assert set_payload["ok"] is True
+    assert set_payload["config"]["max_items"] == 12
+
+    assert main(["--get-config"]) == 0
+    get_payload = json.loads(capsys.readouterr().out)
+    assert get_payload["config"]["show_vscode_tab"] is False
+
+    assert main([]) == 0
+    default_payload = json.loads(capsys.readouterr().out)
+    assert default_payload["config"]["max_items"] == 12

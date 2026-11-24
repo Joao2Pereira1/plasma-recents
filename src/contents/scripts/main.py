@@ -17,6 +17,12 @@ import json
 import sys
 from typing import Any
 
+from config_loader import (
+    config_path,
+    ensure_config,
+    load_config,
+    save_config,
+)
 from logger import log
 from open_with_app import (
     add_open_with_app,
@@ -134,6 +140,21 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="copy the given path to the system clipboard",
     )
+    parser.add_argument(
+        "--config-path",
+        action="store_true",
+        help="show the path to config.json",
+    )
+    parser.add_argument(
+        "--get-config",
+        action="store_true",
+        help="return current validated config.json settings",
+    )
+    parser.add_argument(
+        "--set-config",
+        metavar="JSON",
+        help="merge JSON object updates into config.json",
+    )
     return parser
 
 
@@ -202,6 +223,44 @@ def main(argv: list[str] | None = None) -> int:
             emit(result)
             return 0 if result.get("ok") else 1
 
+        if args.config_path:
+            emit({"ok": True, "configPath": str(ensure_config())})
+            return 0
+
+        if args.get_config:
+            emit(
+                {
+                    "ok": True,
+                    "configPath": str(ensure_config()),
+                    "config": load_config(),
+                }
+            )
+            return 0
+
+        if args.set_config is not None:
+            try:
+                updates = json.loads(args.set_config)
+            except json.JSONDecodeError as exc:
+                emit({"ok": False, "error": f"Invalid config JSON: {exc}"})
+                return 1
+            if not isinstance(updates, dict):
+                emit(
+                    {
+                        "ok": False,
+                        "error": "Config update must be a JSON object.",
+                    }
+                )
+                return 1
+            updated = save_config(updates)
+            emit(
+                {
+                    "ok": True,
+                    "configPath": str(config_path()),
+                    "config": updated,
+                }
+            )
+            return 0
+
         if args.open is not None:
             log.info(
                 f"Opening target path '{args.open}' using app '{args.app}'"
@@ -215,22 +274,37 @@ def main(argv: list[str] | None = None) -> int:
             emit(result)
             return 0 if result.get("ok") else 1
 
-        limit = args.limit if args.limit and args.limit > 0 else 40
-        include_missing = bool(args.include_missing)
+        config = load_config()
+        limit = (
+            args.limit
+            if args.limit and args.limit > 0
+            else int(config["max_items"])
+        )
+        include_missing = (
+            bool(args.include_missing)
+            if args.include_missing is not None
+            else bool(config["show_missing_files"])
+        )
+        db_override = args.db or (config["vscode_db_path"] or None)
+        excluded_dirs = list(config["excluded_directories"])
 
         recent_files, recent_dirs = get_xbel_recent_items(
             limit=limit,
             include_missing=include_missing,
+            excluded_directories=excluded_dirs,
         )
         vscode_items, vscode_errors = fetch_vscode_items(
             limit=limit,
             include_missing=include_missing,
-            db_override=args.db,
+            db_override=db_override,
+            excluded_directories=excluded_dirs,
         )
 
         emit(
             {
                 "ok": len(vscode_errors) == 0 or len(vscode_items) > 0,
+                "config": config,
+                "configPath": str(config_path()),
                 "vscode": vscode_items,
                 "recent_files": recent_files,
                 "recent_dirs": recent_dirs,
