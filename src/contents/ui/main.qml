@@ -10,59 +10,53 @@ import "components" as Components
 
 // Recents Tracker
 // ----------------------------------------------------------------------------
-// A KDE Plasma widget that shows recently used items grouped into three tabs:
+// KDE Plasma 6 widget that shows recently used items grouped into tabs:
 //   1. VS Code workspaces/files
 //   2. Recently opened files
 //   3. Recently opened folders
 //
-// The Python helper is responsible for collecting the data. This file mainly
-// handles the interface, user actions and filtering.
-//
-// Main parts of the widget:
-// - VS Code / Files / Folders tabs
-// - Fuzzy search
-// - Open / Open with actions
-// - Application management through apps.json
-//
+// The Python helper collects data, validates paths, and launches apps.
+// This file handles the UI, user actions, filtering, and context menus.
 PlasmoidItem {
     id: root
 
     Plasmoid.icon: Qt.resolvedUrl("../icons/icon.svg")
     Plasmoid.title: "Recents Tracker"
     preferredRepresentation: compactRepresentation
+    hideOnWindowDeactivate: !root.pinned && !root.launchingApp
 
     // UI state
     // ------------------------------------------------------------------
 
-    // Message shown at the bottom of the widget.
-    // Used for loading information, errors and successful actions.
     property string statusText: "Press Refresh to load recent items."
-
-    // List of applications available in the "Open with..." menu.
+    property string alertText: ""
     property var openWithApps: []
-
-    // Path currently selected for the "Open with..." action.
     property string selectedOpenWithPath: ""
-
-    // Absolute path to apps.json, used by the "Edit apps.json" menu entry.
     property string appsConfigPath: ""
-
-    // Index of the tab currently shown (0 = VS Code, 1 = Files, 2 = Folders).
     property int currentTabIndex: 0
-
-    // Search text.
-    // Kept here so the search still works before the full widget is opened.
     property string searchQuery: ""
+
+    property bool pinned: false
+    property bool launchingApp: false
+
+    property var widgetConfig: ({
+        max_items: 50,
+        page_size: 16,
+        show_missing_files: false,
+        show_vscode_tab: true,
+        show_files_tab: true,
+        show_directories_tab: true
+    })
+    property int visibleLimit: 16
+    property int totalFilteredCount: 0
+
+    // Context menu target metadata
+    property string contextItemPath: ""
+    property string contextItemKind: "file"
+    property bool contextItemExists: true
 
     // Recent items
     // ------------------------------------------------------------------
-    //
-    // The arrays contain the data received from Python.
-    // The ListModels contain the data currently displayed by the ListView.
-    //
-    // Keeping these separate makes it easier to filter the original data
-    // again whenever the search text or selected tab changes.
-    //
     property var vscodeItems: []
     property var filesItems: []
     property var foldersItems: []
@@ -71,32 +65,25 @@ PlasmoidItem {
     ListModel { id: filesModel }
     ListModel { id: foldersModel }
 
-    // Model currently bound to the ListView.
     readonly property var currentModel: currentTabIndex === 0 ? vscodeModel
                                        : currentTabIndex === 1 ? filesModel
                                        : foldersModel
 
-    // Original data used when searching.
     readonly property var currentItems: currentTabIndex === 0 ? vscodeItems
                                        : currentTabIndex === 1 ? filesItems
                                        : foldersItems
 
-    // Paths and small helper functions
+    // Paths and helpers
     // ------------------------------------------------------------------
 
-    // Absolute path to the Python helper script.
     readonly property string helperPath: decodeURIComponent(
         Qt.resolvedUrl("../scripts/main.py").toString().replace(/^file:\/\//, "")
     )
 
-    // Quotes a value before passing it to the helper through the shell.
-    // This is important for paths containing spaces or special characters.
     function shQuote(value) {
         return "'" + String(value).replace(/'/g, "'\\''") + "'"
     }
 
-    // Converts a "file://..." URL (e.g. from a FileDialog) into a plain,
-    // URL-decoded filesystem path.
     function localPathFromUrl(url) {
         var value = String(url)
         if (value.startsWith("file://")) {
@@ -105,22 +92,48 @@ PlasmoidItem {
         return decodeURIComponent(value)
     }
 
-    // Adds transparency to a theme color. Used for the
-    // translucent background/border of the "kind" tag (Workspace/Folder/File).
     function transparentColor(baseColor, alpha) {
         return Qt.rgba(baseColor.r, baseColor.g, baseColor.b, alpha)
+    }
+
+    function showAlert(message) {
+        root.alertText = String(message || "")
+    }
+
+    function holdPopupDuringLaunch() {
+        root.launchingApp = true
+        launchKeepOpenTimer.restart()
+    }
+
+    function resetPagination() {
+        const pageSize = Number(root.widgetConfig.page_size)
+        root.visibleLimit = pageSize > 0 ? pageSize : 16
+    }
+
+    function ensureVisibleTabSelected() {
+        const tabs = [
+            root.widgetConfig.show_vscode_tab !== false,
+            root.widgetConfig.show_files_tab !== false,
+            root.widgetConfig.show_directories_tab !== false
+        ]
+        if (tabs[tabBar.currentIndex]) {
+            return
+        }
+        for (let i = 0; i < tabs.length; ++i) {
+            if (tabs[i]) {
+                tabBar.currentIndex = i
+                return
+            }
+        }
     }
 
     // Item type helpers
     // ------------------------------------------------------------------
 
-    // Normalizes a "kind" string (from the helper's JSON) for comparisons:
-    // lower-cased and trimmed.
     function normalizedKind(kind) {
         return String(kind || "").toLowerCase().trim()
     }
 
-    // Text displayed in the item type badge.
     function kindLabel(kind) {
         const value = normalizedKind(kind)
         if (value === "workspace") return "Workspace"
@@ -129,7 +142,6 @@ PlasmoidItem {
         return kind || "Item"
     }
 
-    // Theme color associated with a given "kind", used for the item type badge.
     function kindColor(kind) {
         const value = normalizedKind(kind)
         if (value === "workspace") return Kirigami.Theme.negativeTextColor
@@ -140,102 +152,81 @@ PlasmoidItem {
 
     // Python helper communication
     // ------------------------------------------------------------------
-    // Runs the Python helper (`main.py`) with the supplied arguments.
-    //
-    // `helperPath` contains the path to the Python helper.
-    // `args` contains the command and any arguments passed to the helper.
-    // The helper's output is passed to `callback` for further processing.
-    //
-    // Most operations that require filesystem or application information
-    // are handled by the Python helper through this function.
+
     function runHelper(args, callback) {
         executable.exec("python3 " + shQuote(helperPath) + " " + args, callback)
+    }
+
+    function parseJsonResponse(stdout) {
+        const clean = String(stdout || "").trim()
+        if (!clean) return null
+        return JSON.parse(clean)
     }
 
     // Core actions
     // ------------------------------------------------------------------
 
-    // Refresh action
-    // ------------------------------------------------------------------
+    function normalizeItemList(rawList, defaultKind) {
+        let out = []
+        if (!rawList) return out
+        for (let i = 0; i < rawList.length; ++i) {
+            let item = rawList[i]
+            out.push({
+                name: String(item.name || ""),
+                path: String(item.path || ""),
+                kind: String(item.kind || defaultKind),
+                exists: item.exists !== false
+            })
+        }
+        return out
+    }
 
-    // Reloads all three tabs (VS Code / Files / Folders) by calling the
-    // helper with no arguments and parsing its JSON response.
     function refresh() {
         statusText = "Loading recent items..."
 
         runHelper("", function(cmd, exitCode, exitStatus, stdout, stderr) {
             if (exitCode !== 0) {
                 statusText = "Could not refresh recent items."
+                showAlert("Backend error while refreshing recent items.")
                 console.log("refresh() failed:", exitCode, exitStatus, stderr)
                 return
             }
 
             try {
-                const payload = JSON.parse(stdout.trim())
-
-                let newVscodeItems = []
-                let newFilesItems = []
-                let newFoldersItems = []
-
-                // VS Code recents (workspaces + files opened via VS Code)
-                if (payload.vscode) {
-                    for (let i = 0; i < payload.vscode.length; ++i) {
-                        let item = payload.vscode[i]
-                        newVscodeItems.push({
-                            name: String(item.name || ""),
-                            path: String(item.path || ""),
-                            kind: String(item.kind || "file")
-                        })
-                    }
+                const payload = parseJsonResponse(stdout)
+                if (!payload) {
+                    statusText = "Empty response from backend."
+                    return
                 }
 
-                // Recently opened files (system-wide, not VS Code-specific)
-                if (payload.recent_files) {
-                    for (let i = 0; i < payload.recent_files.length; ++i) {
-                        let item = payload.recent_files[i]
-                        newFilesItems.push({
-                            name: String(item.name || ""),
-                            path: String(item.path || ""),
-                            kind: "file"
-                        })
-                    }
+                if (payload.config) {
+                    root.widgetConfig = payload.config
                 }
 
-                // Recently opened folders
-                if (payload.recent_dirs) {
-                    for (let i = 0; i < payload.recent_dirs.length; ++i) {
-                        let item = payload.recent_dirs[i]
-                        newFoldersItems.push({
-                            name: String(item.name || ""),
-                            path: String(item.path || ""),
-                            kind: "folder"
-                        })
-                    }
-                }
+                root.vscodeItems = normalizeItemList(payload.vscode, "file")
+                root.filesItems = normalizeItemList(payload.recent_files, "file")
+                root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
 
-                root.vscodeItems = newVscodeItems
-                root.filesItems = newFilesItems
-                root.foldersItems = newFoldersItems
-
-                // Update the visible list while keeping the current search.
+                ensureVisibleTabSelected()
+                resetPagination()
                 applyFilter()
 
-                statusText = "Recent items updated."
+                if (payload.errors && payload.errors.length > 0) {
+                    showAlert(payload.errors.join("\n"))
+                    statusText = "Updated with warnings."
+                } else {
+                    root.alertText = ""
+                    statusText = "Recent items updated."
+                }
             } catch (e) {
                 statusText = "Could not load recent items."
+                showAlert("Invalid data received from backend.")
                 console.log("refresh() JSON parsing failed:", e.message)
                 console.log("refresh() stdout:", stdout)
             }
         })
     }
 
-    // Open with action
-    // ------------------------------------------------------------------
-
-    /// Loads the applications used by the "Open with..." menu.
-    //
-    // The Python helper reads apps.json and returns both the applications and
-    // the location of the configuration file.
     function loadOpenWithApps() {
         runHelper("--list-apps", function(cmd, exitCode, exitStatus, stdout, stderr) {
             if (exitCode !== 0) {
@@ -245,15 +236,9 @@ PlasmoidItem {
             }
 
             try {
-                const cleanStdout = stdout.trim()
-                if (!cleanStdout) {
-                    statusText = "No applications are configured."
-                    return
-                }
-
-                const payload = JSON.parse(cleanStdout)
-                if (!payload.ok) {
-                    statusText = "Could not load applications. (nothing found inside apps.json)"
+                const payload = parseJsonResponse(stdout)
+                if (!payload || !payload.ok) {
+                    statusText = "Could not load applications."
                     return
                 }
 
@@ -262,99 +247,157 @@ PlasmoidItem {
             } catch (e) {
                 statusText = "Could not load application list."
                 console.log("loadOpenWithApps() JSON parsing failed:", e.message)
-                console.log("loadOpenWithApps() stdout:", cleanStdout)
             }
         })
     }
 
-    // Opens a path using the selected application.
-    // If no application is supplied, the system default is used.
+    function openItemPrimary(targetPath, itemExists) {
+        if (itemExists === false) {
+            const msg = "Item no longer exists:\n" + targetPath
+            statusText = "Item no longer exists."
+            showAlert(msg)
+            return
+        }
+        const app = tabBar.currentIndex === 0 ? "code" : "default"
+        openPath(targetPath, app)
+    }
+
     function openPath(targetPath, appCommand) {
         const app = appCommand && appCommand.length > 0 ? appCommand : "default"
         const args = "--open " + shQuote(targetPath) + " --app " + shQuote(app)
+        holdPopupDuringLaunch()
 
         runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusText = "Could not open the item."
-            } else {
-                statusText = app === "default"
-                    ? "Opened with the default application."
-                    : "Opened with " + app + "."
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
             }
+
+            if (exitCode !== 0 || (payload && !payload.ok)) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not open the item."
+                statusText = errMsg
+                if (payload && payload.missing) {
+                    showAlert("Item no longer exists:\n" + targetPath)
+                } else {
+                    showAlert(errMsg)
+                }
+                return
+            }
+
+            root.alertText = ""
+            statusText = app === "default"
+                ? "Opened with the default application."
+                : "Opened with " + app + "."
         })
     }
 
-    // Adds an application to apps.json.
-    //
-    // After adding it, the application list is refreshed and the selected
-    // item is opened with the newly added application.
+    function openContainingFolder(targetPath) {
+        const args = "--open-folder " + shQuote(targetPath)
+        holdPopupDuringLaunch()
+
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || (payload && !payload.ok)) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not open containing folder."
+                statusText = errMsg
+                showAlert(errMsg)
+                return
+            }
+
+            root.alertText = ""
+            statusText = "Opened containing folder."
+        })
+    }
+
     function addOpenWithApp(executablePath) {
         statusText = "Adding application..."
         const args = "--add-app " + shQuote(executablePath)
 
         runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusText = "Could not add application."
-                console.log("addOpenWithApp() failed:", exitCode, exitStatus, stderr)
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || !payload || !payload.ok) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not add application."
+                statusText = errMsg
+                showAlert(errMsg)
                 return
             }
 
-            try {
-                const payload = JSON.parse(stdout.trim())
-                if (payload.ok) {
-                    statusText = "Application added."
+            statusText = "Application added."
+            root.loadOpenWithApps()
 
-                    // Refresh the "Open with..." menu so the new app shows up.
-                    root.loadOpenWithApps()
-
-                    // Open the item that triggered "Add application..." with
-                    // the app that was added.
-                    if (payload.apps && payload.apps.length > 0) {
-                        const lastApp = payload.apps[payload.apps.length - 1]
-                        root.openPath(root.selectedOpenWithPath, lastApp.command)
-                    } else {
-                        root.openPath(root.selectedOpenWithPath, executablePath)
-                    }
-                } else {
-                    statusText = "Could not add application."
-                }
-            } catch (e) {
-                statusText = "Could not process application response."
-                console.log("addOpenWithApp() JSON parsing failed:", e.message)
-                console.log("addOpenWithApp() stdout:", stdout)
+            if (payload.command) {
+                root.openPath(root.selectedOpenWithPath, payload.command)
+            } else {
+                root.openPath(root.selectedOpenWithPath, executablePath)
             }
         })
     }
 
-    // Opens the "Open with..." menu for a specific item.
-    function showOpenWithMenu(targetPath, button) {
+    function showOpenWithMenu(targetPath, anchorItem, itemExists) {
+        if (itemExists === false) {
+            const msg = "Item no longer exists:\n" + targetPath
+            statusText = "Item no longer exists."
+            showAlert(msg)
+            return
+        }
         selectedOpenWithPath = targetPath
-        // Load apps if they have not been loaded yet.
         if (!openWithApps || openWithApps.length === 0) {
             loadOpenWithApps()
         }
-        openWithMenu.popup(button, 0, button.height)
+        if (anchorItem) {
+            openWithMenu.popup(anchorItem, 0, anchorItem.height)
+        } else {
+            openWithMenu.popup()
+        }
     }
 
-    // Copy path action
-    // ------------------------------------------------------------------
     function copyPath(path) {
-        // Send file or folder path to user clipboard
         const args = "--copy-path " + shQuote(path)
 
         runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusText = "Could not copy path."
-                console.log("copyPath() failed:", exitCode, exitStatus, stderr)
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || (payload && !payload.ok)) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not copy path."
+                statusText = errMsg
+                showAlert(errMsg)
                 return
             }
+
+            statusText = "Path copied to clipboard."
         })
     }
 
-    // Search
+    // Search & filtering
     // ------------------------------------------------------------------
 
-    // Gives a score to a fuzzy match.
     function fuzzyMatch(query, target) {
         query = query.toLowerCase()
         target = target.toLowerCase()
@@ -393,8 +436,6 @@ PlasmoidItem {
         return { match: isMatch, score: isMatch ? score : -1 }
     }
 
-    // Filters a list using the current search query.
-    // Both the item name and its path are searched.
     function searchItems(query, items) {
         if (!query || query.length === 0) return items
 
@@ -404,8 +445,9 @@ PlasmoidItem {
             let pathMatch = fuzzyMatch(query, item.path)
 
             if (nameMatch.match || pathMatch.match) {
-                // Prefer name matches over path-only matches.
-                let finalScore = nameMatch.match ? nameMatch.score * 1.5 : pathMatch.score
+                let finalScore = nameMatch.match
+                    ? nameMatch.score * 1.5
+                    : pathMatch.score
                 results.push({ item: item, score: finalScore })
             }
         }
@@ -414,25 +456,25 @@ PlasmoidItem {
         return results.map(r => r.item)
     }
 
-    // Updates the visible list using the current tab and search query.
     function applyFilter() {
         const filtered = searchItems(root.searchQuery, currentItems)
+        root.totalFilteredCount = filtered.length
+        const maxCount = Math.min(filtered.length, root.visibleLimit)
 
         currentModel.clear()
-        for (let item of filtered) {
+        for (let i = 0; i < maxCount; ++i) {
+            let item = filtered[i]
             currentModel.append({
                 display_name: item.name,
                 display_path: item.path,
-                display_kind: item.kind
+                display_kind: item.kind,
+                display_exists: item.exists !== false
             })
         }
     }
 
-    // Backend: process execution
+    // Backend process execution
     // ------------------------------------------------------------------
-    //
-    // Plasma's executable DataSource is used to run the Python helper.
-    // The callback system lets different operations wait for their own result.
     Plasma5Support.DataSource {
         id: executable
         engine: "executable"
@@ -440,31 +482,24 @@ PlasmoidItem {
 
         property var callbacks: ({})
 
-        // Runs a command and calls the callback when it finishes.
         function uniqueCommand(cmd) {
             let candidate = cmd
-
             while (connectedSources.indexOf(candidate) !== -1 || callbacks[candidate]) {
                 candidate += " "
             }
-
             return candidate
         }
 
-        // Receives the result of a command started by exec().
         function exec(cmd, callback) {
             const commandId = uniqueCommand(cmd)
-
             if (callback) {
                 callbacks[commandId] = callback
             }
-
             connectSource(commandId)
         }
 
         onNewData: function(sourceName, data) {
             const callback = callbacks[sourceName]
-
             if (callback) {
                 callback(
                     sourceName,
@@ -473,19 +508,32 @@ PlasmoidItem {
                     data["stdout"] || "",
                     data["stderr"] || ""
                 )
-
                 delete callbacks[sourceName]
             }
-
-            // Release the source after consuming its output.
             disconnectSource(sourceName)
+        }
+    }
+
+    Timer {
+        id: launchKeepOpenTimer
+        interval: 800
+        repeat: false
+        onTriggered: root.launchingApp = false
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.expanded
+        onActivated: {
+            root.pinned = false
+            root.launchingApp = false
+            root.expanded = false
         }
     }
 
     // Dialogs & menus
     // ------------------------------------------------------------------
 
-    // File picker used by "Add application..." to choose a .desktop entry.
     Dialogs.FileDialog {
         id: appFileDialog
         title: "Choose application"
@@ -498,12 +546,10 @@ PlasmoidItem {
         }
     }
 
-    // Refresh items after plasmoid boot
     Component.onCompleted: {
         Qt.callLater(refresh)
     }
 
-    // "Open with..." context menu: lists known apps plus management actions.
     Controls.Menu {
         id: openWithMenu
 
@@ -512,7 +558,6 @@ PlasmoidItem {
 
             delegate: Controls.MenuItem {
                 text: modelData.name
-
                 onTriggered: {
                     root.openPath(root.selectedOpenWithPath, modelData.command)
                 }
@@ -538,6 +583,40 @@ PlasmoidItem {
         }
     }
 
+    Controls.Menu {
+        id: itemContextMenu
+
+        Controls.MenuItem {
+            text: tabBar.currentIndex === 0 ? "Open in Code" : "Open"
+            icon.name: tabBar.currentIndex === 0 ? "vscode" : "document-open"
+            onTriggered: root.openItemPrimary(root.contextItemPath, root.contextItemExists)
+        }
+
+        Controls.MenuItem {
+            text: "Open with..."
+            icon.name: "system-run"
+            onTriggered: root.showOpenWithMenu(
+                root.contextItemPath,
+                null,
+                root.contextItemExists
+            )
+        }
+
+        Controls.MenuItem {
+            text: "Open Containing Folder"
+            icon.name: "folder-open"
+            onTriggered: root.openContainingFolder(root.contextItemPath)
+        }
+
+        Controls.MenuSeparator {}
+
+        Controls.MenuItem {
+            text: "Copy Path"
+            icon.name: "edit-copy"
+            onTriggered: root.copyPath(root.contextItemPath)
+        }
+    }
+
     // UI: compact representation (panel icon)
     // ------------------------------------------------------------------
 
@@ -559,7 +638,6 @@ PlasmoidItem {
             id: compactMouse
             anchors.fill: parent
             hoverEnabled: true
-
             onClicked: root.expanded = !root.expanded
         }
     }
@@ -578,7 +656,7 @@ PlasmoidItem {
             anchors.margins: Kirigami.Units.smallSpacing * 2
             spacing: Kirigami.Units.smallSpacing
 
-            // -- Header: title + manual refresh button -------------------
+            // Header: title + pin + manual refresh button
             RowLayout {
                 Layout.fillWidth: true
 
@@ -587,6 +665,16 @@ PlasmoidItem {
                     font.bold: true
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.2
                     Layout.fillWidth: true
+                }
+
+                Controls.ToolButton {
+                    id: pinButton
+                    icon.name: "window-pin"
+                    checkable: true
+                    checked: root.pinned
+                    onToggled: root.pinned = checked
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: checked ? "Unpin popup" : "Pin popup open"
                 }
 
                 Controls.Button {
@@ -599,38 +687,64 @@ PlasmoidItem {
                 }
             }
 
-            // Search bar: fuzzy-filters the currently active tab
+            // Search bar
             Kirigami.SearchField {
                 id: searchField
                 Layout.fillWidth: true
                 placeholderText: i18n("Search for items")
 
-                // Re-filter the current tab on every keystroke.
                 onTextChanged: {
                     root.searchQuery = text
+                    root.resetPagination()
                     root.applyFilter()
                 }
             }
 
-            // Tabs: switch which model is shown
+            // Tabs
             PlasmaComponents.TabBar {
                 id: tabBar
                 Layout.fillWidth: true
                 currentIndex: 0
 
-                // Switching tabs changes which raw array is the search
-                // source, so re-run the filter against the new tab too.
                 onCurrentIndexChanged: {
                     root.currentTabIndex = currentIndex
+                    root.resetPagination()
                     root.applyFilter()
                 }
 
-                PlasmaComponents.TabButton { text: "VS Code" }
-                PlasmaComponents.TabButton { text: "Files" }
-                PlasmaComponents.TabButton { text: "Folders" }
+                PlasmaComponents.TabButton {
+                    text: "VS Code"
+                    visible: root.widgetConfig.show_vscode_tab !== false
+                    width: visible ? implicitWidth : 0
+                }
+                PlasmaComponents.TabButton {
+                    text: "Files"
+                    visible: root.widgetConfig.show_files_tab !== false
+                    width: visible ? implicitWidth : 0
+                }
+                PlasmaComponents.TabButton {
+                    text: "Folders"
+                    visible: root.widgetConfig.show_directories_tab !== false
+                    width: visible ? implicitWidth : 0
+                }
             }
 
-            // Status line (loading / success / error feedback)
+            // Alert banner for missing items or backend errors
+            Kirigami.InlineMessage {
+                id: alertBanner
+                Layout.fillWidth: true
+                type: Kirigami.MessageType.Warning
+                visible: root.alertText.length > 0
+                text: root.alertText
+                showCloseButton: true
+                onVisibleChanged: {
+                    if (!visible && root.alertText.length > 0) {
+                        root.alertText = ""
+                    }
+                }
+            }
+
+            // Status line
             PlasmaComponents.Label {
                 Layout.fillWidth: true
                 text: statusText
@@ -640,36 +754,52 @@ PlasmoidItem {
                 maximumLineCount: 1
             }
 
-            // Item list, bound to the currently selected tab's (filtered) model
+            // Item list
             Controls.ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
 
-
-
                 ListView {
                     id: listView
-                    model: root.currentModel // swapped on tab change
+                    model: root.currentModel
                     spacing: Kirigami.Units.smallSpacing
                     boundsBehavior: Flickable.StopAtBounds
+
+                    footer: Item {
+                        width: listView.width
+                        height: showMoreButton.visible ? showMoreButton.implicitHeight + Kirigami.Units.smallSpacing : 0
+
+                        Controls.Button {
+                            id: showMoreButton
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: root.totalFilteredCount > root.visibleLimit
+                            text: "Show more (" + (root.totalFilteredCount - root.visibleLimit) + " remaining)"
+                            onClicked: {
+                                const step = Number(root.widgetConfig.page_size) || 16
+                                root.visibleLimit += step
+                                root.applyFilter()
+                            }
+                        }
+                    }
 
                     delegate: Controls.ItemDelegate {
                         width: listView.width
                         implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
+                        opacity: model.display_exists ? 1.0 : 0.65
 
-                        // Double click performs the same action as the "Open" button
                         onDoubleClicked: {
-                            if (tabBar.currentIndex === 0) {
-                                // VS Code tab: always open via the
-                                // helper so it's launched with `code`.
-                                root.openPath(model.display_path, "code")
-                            } else {
-                                // Files/Folders tabs: let KDE Plasma
-                                // pick the default handler natively.
-                                let fileUrl = "file://" + model.display_path
-                                console.log("Opening with default handler:", fileUrl)
-                                Qt.openUrlExternally(fileUrl)
+                            root.openItemPrimary(model.display_path, model.display_exists)
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: function(mouse) {
+                                root.contextItemPath = model.display_path
+                                root.contextItemKind = model.display_kind
+                                root.contextItemExists = model.display_exists
+                                itemContextMenu.popup()
                             }
                         }
 
@@ -677,7 +807,7 @@ PlasmoidItem {
                             id: itemLayout
                             spacing: Kirigami.Units.smallSpacing
 
-                            // Name + kind tag (Workspace/Folder/File)
+                            // Name + Not found tag + kind tag
                             RowLayout {
                                 Layout.fillWidth: true
 
@@ -686,6 +816,26 @@ PlasmoidItem {
                                     font.bold: true
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
+                                }
+
+                                Rectangle {
+                                    visible: !model.display_exists
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: missingText.implicitWidth + Kirigami.Units.largeSpacing
+                                    implicitHeight: missingText.implicitHeight + Kirigami.Units.smallSpacing
+                                    radius: Kirigami.Units.smallSpacing
+                                    color: root.transparentColor(Kirigami.Theme.negativeTextColor, 0.18)
+                                    border.color: root.transparentColor(Kirigami.Theme.negativeTextColor, 0.65)
+                                    border.width: 1
+
+                                    PlasmaComponents.Label {
+                                        id: missingText
+                                        anchors.centerIn: parent
+                                        text: "NOT FOUND"
+                                        color: Kirigami.Theme.negativeTextColor
+                                        font.bold: true
+                                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
+                                    }
                                 }
 
                                 Rectangle {
@@ -708,8 +858,7 @@ PlasmoidItem {
                                 }
                             }
 
-                            // Full path (elided from the left, so the file
-                            // name — the most relevant part — stays visible)
+                            // Full path
                             PlasmaComponents.Label {
                                 Layout.fillWidth: true
                                 text: model.display_path
@@ -719,26 +868,15 @@ PlasmoidItem {
                                 maximumLineCount: 1
                             }
 
-                            // Row of actions: primary "open" + "open with..."
+                            // Action buttons
                             RowLayout {
                                 Layout.fillWidth: true
 
                                 Controls.Button {
                                     text: tabBar.currentIndex === 0 ? "Open in Code" : "Open"
                                     icon.name: tabBar.currentIndex === 0 ? "vscode" : "document-open"
-
                                     onClicked: {
-                                        if (tabBar.currentIndex === 0) {
-                                            // VS Code tab: always open via the
-                                            // helper so it's launched with `code`.
-                                            root.openPath(model.display_path, "code")
-                                        } else {
-                                            // Files/Folders tabs: let KDE Plasma
-                                            // pick the default handler natively.
-                                            let fileUrl = "file://" + model.display_path
-                                            console.log("Opening with default handler:", fileUrl)
-                                            Qt.openUrlExternally(fileUrl)
-                                        }
+                                        root.openItemPrimary(model.display_path, model.display_exists)
                                     }
                                 }
 
@@ -746,13 +884,17 @@ PlasmoidItem {
                                     id: openWithButton
                                     text: "Open with..."
                                     icon.name: "system-run"
-                                    onClicked: root.showOpenWithMenu(model.display_path, openWithButton)
+                                    onClicked: root.showOpenWithMenu(
+                                        model.display_path,
+                                        openWithButton,
+                                        model.display_exists
+                                    )
                                 }
 
                                 Controls.Button {
                                     id: copyPathButton
                                     text: "Copy path"
-                                    icon.name: "path"
+                                    icon.name: "edit-copy"
                                     onClicked: root.copyPath(model.display_path)
                                 }
                             }
