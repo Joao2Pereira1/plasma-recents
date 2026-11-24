@@ -1,0 +1,70 @@
+"""Tests for the main CLI entrypoint."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from main import main
+
+
+def test_empty_open_argument_returns_error(
+    isolated_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["--open", ""])
+    assert exit_code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert "no path" in payload["error"].lower()
+
+
+def test_default_mode_applies_limit_db_and_include_missing(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "vscode_logic.extract_items.is_path_blacklisted",
+        lambda _path, _excluded=None: False,
+    )
+
+    project_a = tmp_path / "proj_a"
+    project_b = tmp_path / "proj_b"
+    project_a.mkdir()
+    missing_c = tmp_path / "missing_c"
+    project_b.mkdir()
+
+    db_path = tmp_path / "state.vscdb"
+    entries = [
+        {"folderUri": project_a.as_uri()},
+        {"folderUri": missing_c.as_uri()},
+        {"folderUri": project_b.as_uri()},
+    ]
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT, value BLOB)")
+        conn.execute(
+            "INSERT INTO ItemTable (key, value) VALUES (?, ?)",
+            (
+                "history.recentlyOpenedPathsList",
+                json.dumps({"entries": entries}).encode("utf-8"),
+            ),
+        )
+
+    exit_code = main(
+        ["--db", str(db_path), "--limit", "2", "--include-missing"]
+    )
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["vscode"]) == 2
+    assert payload["vscode"][1]["exists"] is False
+
+
+def test_copy_path_empty_returns_json_error(
+    isolated_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["--copy-path", ""])
+    assert exit_code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
