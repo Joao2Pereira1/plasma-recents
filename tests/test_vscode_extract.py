@@ -10,6 +10,7 @@ from vscode_logic.extract_items import (
     decode_value,
     dedupe,
     extract_items_from_json,
+    fetch_vscode_items,
     find_recent,
     uri_to_path,
 )
@@ -34,7 +35,7 @@ def test_extract_items_from_json_parses_entries(
 ) -> None:
     monkeypatch.setattr(
         "vscode_logic.extract_items.is_path_blacklisted",
-        lambda path: path == "/tmp/ignored.txt",
+        lambda path, _excluded=None: path == "/tmp/ignored.txt",
     )
     project_dir = tmp_path / "demo_project"
     project_dir.mkdir()
@@ -69,7 +70,7 @@ def test_find_recent_reads_sqlite_database(
 ) -> None:
     monkeypatch.setattr(
         "vscode_logic.extract_items.is_path_blacklisted",
-        lambda _path: False,
+        lambda _path, _excluded=None: False,
     )
     existing_dir = tmp_path / "repo"
     existing_dir.mkdir()
@@ -102,3 +103,15 @@ def test_find_recent_reads_sqlite_database(
         limit=10, include_missing=True, db_override=str(db_path)
     )
     assert len(with_missing["items"]) == 2
+    assert any(item["exists"] is False for item in with_missing["items"])
+    assert any(item["exists"] is True for item in with_missing["items"])
+
+
+def test_fetch_vscode_items_reports_missing_override(tmp_path: Path) -> None:
+    missing_db = tmp_path / "nonexistent.vscdb"
+    items, errors = fetch_vscode_items(
+        limit=10, include_missing=False, db_override=str(missing_db)
+    )
+    assert items == []
+    assert len(errors) == 1
+    assert "not found" in errors[0].lower()

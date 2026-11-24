@@ -1,66 +1,32 @@
 #!/usr/bin/env python3
 
-"""Extracts recent files, folders, and workspaces from VS Code's state database.
+"""Extracts recent files, folders, and workspaces from VS Code's state DB.
 
-Storage format
---------------
-VS Code stores recent items in `state.vscdb` (SQLite) using the `ItemTable`
-table purely as a key-value store: a key such as
-"history.recentlyOpenedPathsList" maps to a JSON string (sometimes stored
-as UTF-8/UTF-16 bytes) shaped like:
-
-    {
-      "entries": [
-        {"folderUri": "file:///home/user/projects/my-app"},
-        {"fileUri": "file:///home/user/docs/notes.txt"},
-        {"workspace": {"configPath": "file:///home/user/my-app.code-workspace"}}
-      ]
-    }
-
-Each entry is one of fileUri, folderUri, or workspace.configPath. URI
-values may appear as a plain string or as a dict (scheme, fsPath/path,
-external).
-
-Extraction flow:
-1. Resolve candidate database(s) via vscode_db_locator.db_candidates()
-   (env override, per-variant paths, generic filesystem scan).
-2. Safely read the recent-paths key from a temp copy of the database
-   (the live file may be locked by VS Code).
-3. Decode bytes -> str and parse the JSON.
-4. Convert each entry's URI into a normalized filesystem path and classify
-   it as file / folder / workspace.
-5. Aggregate results across databases, dedupe by path, and optionally
-   filter out paths that no longer exist (find_recent — main CLI entry
-   point). A debug view of all detected databases is also available
-   (inspect_databases).
+VS Code stores recent items in `state.vscdb` (SQLite) using `ItemTable`
+as a key-value store, where `history.recentlyOpenedPathsList` maps to
+JSON containing `entries` with `fileUri`, `folderUri`, or
+`workspace.configPath`.
 """
 
 import json
 import shutil
-import sys
 import sqlite3
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from logger import log
 from urllib.parse import unquote, urlparse
 
+from logger import log
 from utils.blacklist import is_path_blacklisted
 from vscode_logic.database_locator import db_candidates
 
-# Query shared by read_state_db and inspect_databases: fetches only the
-# "Open Recent" history rows, ignoring everything else in ItemTable.
 RECENT_KEY_QUERY = """
     SELECT key, value
     FROM ItemTable
     WHERE key = 'history.recentlyOpenedPathsList'
        OR key LIKE 'history.recentlyOpenedPathsList.%'
 """
-
-
-# Low-level value decoding (bytes/JSON -> Python values)
-# ---------------------------------------------------------------------------
 
 
 def decode_value(value: Any) -> str:
@@ -72,17 +38,15 @@ def decode_value(value: Any) -> str:
             except UnicodeDecodeError:
                 continue
         log.warning(
-            "Failed to decode SQLite bytes value with UTF-8/UTF-16; falling back to replacement characters."
+            "Failed to decode SQLite bytes with UTF-8/UTF-16; "
+            "falling back to replacement characters."
         )
         return value.decode("utf-8", errors="replace")
     return str(value)
 
 
 def uri_to_path(value: Any) -> str | None:
-    """
-    Convert a VS Code URI object or string into a local filesystem path.
-    Example: uri_to_path("file:///home/user/app") -> /home/user/app"""
-
+    """Convert a VS Code URI object or string into a local filesystem path."""
     if not value:
         return None
 
@@ -107,7 +71,9 @@ def uri_to_path(value: Any) -> str | None:
     raw = value.strip()
     if raw.startswith(("file:", "path:")):
         parsed = urlparse(raw)
-        return str(Path(unquote(parsed.path)).expanduser()) if parsed.path else None
+        if parsed.path:
+            return str(Path(unquote(parsed.path)).expanduser())
+        return None
 
     if raw.startswith("/") or raw.startswith("~"):
         return str(Path(unquote(raw)).expanduser())
@@ -115,26 +81,12 @@ def uri_to_path(value: Any) -> str | None:
     return None
 
 
-# Entry parsing (raw VS Code JSON -> normalized item dicts)
-# ---------------------------------------------------------------------------
-
-
-def item_from_entry(entry: Any, source: str) -> dict[str, str] | None:
-    """Convert one VS Code recent-entry object into JSON format.
-
-    `entry` is one element of the real "entries" array VS Code stores under
-    history.recentlyOpenedPathsList — always one of fileUri / folderUri /
-    workspace.configPath.
-    Returns json:
-        {
-            "name": "app",
-            "path": "/home/user/app",
-            "kind": "folder",
-            "source": "Code shared",
-            "exists": "true",
-        }
-    """
-
+def item_from_entry(
+    entry: Any,
+    source: str,
+    excluded_directories: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """Convert one VS Code recent entry into a normalized item dict."""
     if not isinstance(entry, dict):
         return None
 
@@ -155,8 +107,11 @@ def item_from_entry(entry: Any, source: str) -> dict[str, str] | None:
         return None
 
     expanded = str(Path(path).expanduser())
-    if is_path_blacklisted(expanded):
-        log.info(f"Skipping blacklisted path extracted from {source}: '{expanded}'")
+    if is_path_blacklisted(expanded, excluded_directories):
+        log.info(
+            f"Skipping blacklisted path extracted from {source}: "
+            f"'{expanded}'"
+        )
         return None
 
     item_type = (
@@ -164,61 +119,60 @@ def item_from_entry(entry: Any, source: str) -> dict[str, str] | None:
         if kind == "folder"
         else ("workspace" if kind == "workspace" else "file")
     )
-    p = Path(expanded)
-    label = entry.get("label") or p.name or expanded
+    resolved_path = Path(expanded)
+    label = entry.get("label") or resolved_path.name or expanded
 
     return {
         "name": str(label),
         "path": expanded,
         "kind": item_type,
         "source": source,
-        "exists": "true" if p.exists() else "false",
+        "exists": resolved_path.exists(),
     }
 
 
-def extract_items_from_json(raw_json: str, source: str) -> list[dict[str, str]]:
-    """
-    Extract recent file, folder, and workspace items from VS Code JSON.
-    Example:
-    raw_json = '{"entries": [{"fileUri": "file:///home/user/main.py"}]}'
-    extract_items_from_json(raw_json, "auto")
-    # -> [{"name": "main.py", "path": "/home/user/main.py", "kind": "file", ...}]"""
-
+def extract_items_from_json(
+    raw_json: str,
+    source: str,
+    excluded_directories: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Extract recent file, folder, and workspace items from VS Code JSON."""
     try:
         data = json.loads(raw_json)
     except json.JSONDecodeError as exc:
-        log.warning(f"Failed to parse JSON string payload from {source}: {exc}")
+        log.warning(f"Failed to parse JSON payload from {source}: {exc}")
         return []
 
-    # Confirmed shape for history.recentlyOpenedPathsList's value
     entries: list[Any] = []
     if isinstance(data, dict) and isinstance(data.get("entries"), list):
         entries = data["entries"]
     elif isinstance(data, list):
-        # Defensive fallback in case a very old version stored a bare array
         entries = data
 
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     for entry in entries:
-        item = item_from_entry(entry, source)
+        item = item_from_entry(entry, source, excluded_directories)
         if item:
             items.append(item)
     return items
 
 
-# SQLite access (safe copy-then-read, shared by read + inspect)
-# ---------------------------------------------------------------------------
-
-
 @contextmanager
 def _safe_connection(db_path: Path):
-    """Copy the .vscdb to a temp dir and yield a connection to the copy."""
+    """Copy state.vscdb (and WAL/SHM siblings) to temp dir and connect."""
     with tempfile.TemporaryDirectory(prefix="vscode-recents-") as td:
         copied = Path(td) / "state.vscdb"
         try:
             shutil.copyfile(db_path, copied)
-        except Exception as exc:
-            log.error(f"Failed to create temporary copy of database '{db_path}': {exc}")
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(f"{db_path}{suffix}")
+                if sidecar.is_file():
+                    shutil.copyfile(sidecar, Path(f"{copied}{suffix}"))
+        except OSError as exc:
+            log.error(
+                f"Failed to create temporary copy of database "
+                f"'{db_path}': {exc}"
+            )
             raise
 
         conn = sqlite3.connect(copied)
@@ -228,8 +182,12 @@ def _safe_connection(db_path: Path):
             conn.close()
 
 
-def read_state_db(db_path: Path, source: str) -> list[dict[str, str]]:
-    """Read only the VS Code Open Recent key from one state database safely via copy."""
+def read_state_db(
+    db_path: Path,
+    source: str,
+    excluded_directories: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Read the VS Code Open Recent key from one state DB safely via copy."""
     if not db_path.exists():
         return []
 
@@ -238,23 +196,24 @@ def read_state_db(db_path: Path, source: str) -> list[dict[str, str]]:
             rows = conn.execute(RECENT_KEY_QUERY).fetchall()
     except sqlite3.OperationalError as exc:
         log.error(
-            f"SQLite operational failure while reading database '{db_path}': {exc}"
+            f"SQLite operational failure reading database '{db_path}': {exc}"
         )
         return []
 
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     for _key, value in rows:
-        items.extend(extract_items_from_json(decode_value(value), source))
+        items.extend(
+            extract_items_from_json(
+                decode_value(value),
+                source,
+                excluded_directories,
+            )
+        )
     return items
 
 
 def inspect_databases() -> dict[str, Any]:
-    """Return debug information about all detected VS Code databases.
-
-    VS Code stores settings in state.vscdb as a Key-Value store, where
-    keys map to serialized JSON strings (or encoded byte streams).
-    """
-
+    """Return debug information about all detected VS Code databases."""
     databases: list[dict[str, Any]] = []
 
     for source, db_path in db_candidates():
@@ -264,7 +223,6 @@ def inspect_databases() -> dict[str, Any]:
             "exists": db_path.exists(),
         }
 
-        # checks if path to .vscdb exists
         if not db_path.exists():
             databases.append(entry)
             continue
@@ -272,28 +230,25 @@ def inspect_databases() -> dict[str, Any]:
         try:
             entry["sizeBytes"] = db_path.stat().st_size
             with _safe_connection(db_path) as conn:
-                # Query all key names in ItemTable matching history/recent patterns
-                # (Each key maps to a JSON payload or encoded byte stream)
-                all_history_rows = conn.execute("""
+                all_history_rows = conn.execute(
+                    """
                     SELECT key, length(value)
                     FROM ItemTable
                     WHERE key LIKE '%history%' OR key LIKE '%recent%'
                     ORDER BY key
-                    """).fetchall()
-
-                # Fetch specific keys whose JSON payload holds recent file/folder lists
+                    """
+                ).fetchall()
                 open_recent_rows = conn.execute(RECENT_KEY_QUERY).fetchall()
 
-            # Store key names and the byte size of their corresponding JSON payload
             entry["historyOrRecentKeys"] = [
-                {"key": key, "valueLength": length} for key, length in all_history_rows
+                {"key": key, "valueLength": length}
+                for key, length in all_history_rows
             ]
-            # Parse the JSON payload for each key and count the extracted items
             entry["openRecentItemsFound"] = sum(
                 len(extract_items_from_json(decode_value(value), source))
                 for _key, value in open_recent_rows
             )
-        except Exception as exc:
+        except (OSError, sqlite3.Error) as exc:
             log.warning(f"Error inspecting database at '{db_path}': {exc}")
             entry["error"] = str(exc)
 
@@ -302,14 +257,10 @@ def inspect_databases() -> dict[str, Any]:
     return {"ok": True, "databases": databases}
 
 
-# Aggregation (main entry point used by the CLI)
-# ---------------------------------------------------------------------------
-
-
-def dedupe(items: list[dict[str, str]]) -> list[dict[str, str]]:
+def dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Remove items with a duplicate path, keeping the first occurrence."""
     seen: set[str] = set()
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for item in items:
         key = item["path"]
         if key in seen:
@@ -323,57 +274,35 @@ def find_recent(
     limit: int,
     include_missing: bool,
     db_override: str | None = None,
+    excluded_directories: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Find recent files/folders from all detected VS Code databases.
-
-    Main entry point used by both the CLI and Backend.
-
-    Args:
-        limit (int): Maximum number of items to return in the final list.
-        include_missing (bool): If `True`, includes items even if the file/folder
-            no longer exists on the filesystem.
-        db_override (str | None, optional): Explicit path to a `state.vscdb` file.
-            If provided, bypasses automatic detection. Defaults to None.
-    Returns:
-        dict[str, Any]: A dictionary containing consolidated items and search status:
-            {
-                "ok": True,
-                "source": "Code shared",
-                "items": [
-                    {
-                        "name": "my-project",
-                        "path": "/home/user/projects/my-project",
-                        "kind": "folder",
-                        "source": "Code shared",
-                        "exists": "true"
-                    }, ...
-                ],
-                "errors": [],
-                "checked": [...]
-            }
-    Examples:
-        # Fetch the 15 most recent existing items:
-        recents = find_recent(limit=15, include_missing=False)
-
-        # Read from a specific DB including deleted items:
-        custom_recents = find_recent(
-            limit=50,
-            include_missing=True,
-            db_override="~/.config/Code/User/globalStorage/state.vscdb"
-        )
-        -> this way you can set the path to the database
-    """
-
+    """Find recent files and folders from detected VS Code databases."""
     errors: list[str] = []
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     checked: list[dict[str, Any]] = []
     source_used = "auto"
 
-    candidates = (
-        [("override", Path(db_override).expanduser())]
-        if db_override
-        else db_candidates()
-    )
+    if db_override:
+        override_path = Path(db_override).expanduser()
+        if not override_path.is_file():
+            msg = f"Configured VS Code database not found: {override_path}"
+            log.warning(msg)
+            return {
+                "ok": False,
+                "source": "override",
+                "items": [],
+                "errors": [msg],
+                "checked": [
+                    {
+                        "source": "override",
+                        "path": str(override_path),
+                        "exists": False,
+                    }
+                ],
+            }
+        candidates = [("override", override_path)]
+    else:
+        candidates = db_candidates()
 
     for source, db_path in candidates:
         checked_entry: dict[str, Any] = {
@@ -387,10 +316,12 @@ def find_recent(
             continue
 
         try:
-            found = read_state_db(db_path, source)
+            found = read_state_db(db_path, source, excluded_directories)
             checked_entry["openRecentItemsFound"] = len(found)
-        except Exception as exc:
-            log.warning(f"Error reading from candidate database '{db_path}': {exc}")
+        except (OSError, sqlite3.Error) as exc:
+            log.warning(
+                f"Error reading from candidate database '{db_path}': {exc}"
+            )
             checked_entry["error"] = str(exc)
             errors.append(f"{db_path}: {exc}")
             continue
@@ -402,10 +333,10 @@ def find_recent(
     items = dedupe(items)
 
     if not include_missing:
-        items = [item for item in items if item["exists"] == "true"]
+        items = [item for item in items if item["exists"]]
 
     return {
-        "ok": True,
+        "ok": len(errors) == 0 or len(items) > 0,
         "source": source_used,
         "items": items[:limit],
         "errors": errors,
@@ -413,28 +344,48 @@ def find_recent(
     }
 
 
-def get_vscode_items(limit) -> list[dict[str, str]]:
-    """Fetches VS Code recent items and structures them by name, path, and kind."""
+def fetch_vscode_items(
+    limit: int = 40,
+    include_missing: bool = False,
+    db_override: str | None = None,
+    excluded_directories: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Fetch VS Code items alongside any errors encountered."""
     try:
-        result = find_recent(limit=limit, include_missing=False, db_override=None)
+        result = find_recent(
+            limit=limit,
+            include_missing=include_missing,
+            db_override=db_override,
+            excluded_directories=excluded_directories,
+        )
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        log.error(f"Error loading VS Code items: {exc}")
+        return [], [f"VS Code: {exc}"]
 
-        # dynamic dict response validation matching new structure
-        if isinstance(result, dict) and "items" in result:
-            return [
-                {
-                    "name": item["name"],
-                    "path": item["path"],
-                    "kind": item["kind"],
-                }
-                for item in result["items"]
-            ]
-    except Exception as e:
-        print(f"Internal debug error: {e}", file=sys.stderr)
-        return [
-            {
-                "name": f"Error loading VSCode items: {str(e)}",
-                "path": "",
-                "kind": "file",
-            }
-        ]
-    return []
+    raw_items = result.get("items", [])
+    formatted = [
+        {
+            "name": item["name"],
+            "path": item["path"],
+            "kind": item["kind"],
+            "exists": bool(item.get("exists", True)),
+        }
+        for item in raw_items
+    ]
+    return formatted, list(result.get("errors", []))
+
+
+# Backwards-compatible wrapper returning only the formatted VS Code item list.
+def get_vscode_items(
+    limit: int,
+    include_missing: bool = False,
+    db_override: str | None = None,
+    excluded_directories: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    items, _errors = fetch_vscode_items(
+        limit=limit,
+        include_missing=include_missing,
+        db_override=db_override,
+        excluded_directories=excluded_directories,
+    )
+    return items

@@ -19,3 +19,12 @@ def test_system_roots_are_blacklisted() -> None:
 def test_regular_user_project_is_allowed() -> None:
     project = os.path.expanduser("~/Projects/recents-tracker")
     assert is_path_blacklisted(project) is False
+
+
+def test_excluded_directories_match_exact_and_subpaths() -> None:
+    excluded = ["~/Downloads", "/mnt/archive/old"]
+    assert is_path_blacklisted("~/Downloads", excluded) is True
+    assert (
+        is_path_blacklisted("~/Downloads/file.zip", excluded) is True
+    )
+    assert is_path_blacklisted("~/Documents/notes.md", excluded) is False

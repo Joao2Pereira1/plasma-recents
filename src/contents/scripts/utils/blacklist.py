@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 
+"""System and user-configured path blacklisting."""
+
 import os
 
-HOME_DIR = os.path.expanduser("~")
-
-# Paths that should never appear as recent directories.
 BLACKLIST_EXACT = {
     "/",
     "/home",
@@ -12,10 +11,8 @@ BLACKLIST_EXACT = {
     "/run/media",
     "/media",
     "/mnt",
-    HOME_DIR,
 }
 
-# Generic system locations that should not be shown.
 BLACKLIST_PREFIXES = (
     "/tmp/",
     "/proc/",
@@ -24,21 +21,35 @@ BLACKLIST_PREFIXES = (
 )
 
 
-def is_path_blacklisted(target_path: str) -> bool:
-    """Return True if a path is an unwanted system-level location."""
+def _normalize_path(path: str) -> str:
+    return os.path.abspath(os.path.normpath(os.path.expanduser(path)))
 
+
+def is_path_blacklisted(
+    target_path: str,
+    excluded_directories: list[str] | None = None,
+) -> bool:
+    """Return True if a path is a system location or user-excluded dir."""
     if not target_path:
         return True
 
-    # Normalize the path before checking it.
-    target_path = os.path.abspath(os.path.normpath(target_path))
+    normalized = _normalize_path(target_path)
+    home_dir = _normalize_path("~")
 
-    # Ignore exact system roots.
-    if target_path in BLACKLIST_EXACT:
+    if normalized in BLACKLIST_EXACT or normalized == home_dir:
         return True
 
-    # Ignore paths inside generic system/runtime directories.
-    if target_path.startswith(BLACKLIST_PREFIXES):
+    if normalized.startswith(BLACKLIST_PREFIXES):
         return True
+
+    if not excluded_directories:
+        return False
+
+    for raw_dir in excluded_directories:
+        if not isinstance(raw_dir, str) or not raw_dir.strip():
+            continue
+        excluded = _normalize_path(raw_dir.strip())
+        if normalized == excluded or normalized.startswith(excluded + os.sep):
+            return True
 
     return False
