@@ -14,6 +14,7 @@ import "components" as Components
 //   1. VS Code workspaces/files
 //   2. Recently opened files
 //   3. Recently opened folders
+//   4. Most Used (frecency-ranked)
 //
 // The Python helper collects data, validates paths, and launches apps.
 // This file handles the UI, user actions, filtering, and context menus.
@@ -33,6 +34,7 @@ PlasmoidItem {
     property var openWithApps: []
     property string selectedOpenWithPath: ""
     property string appsConfigPath: ""
+    property string userConfigPath: ""
     property int currentTabIndex: 0
     property string searchQuery: ""
 
@@ -43,9 +45,14 @@ PlasmoidItem {
         max_items: 50,
         page_size: 16,
         show_missing_files: false,
+        vscode_db_path: "",
+        excluded_directories: [],
         show_vscode_tab: true,
         show_files_tab: true,
-        show_directories_tab: true
+        show_directories_tab: true,
+        show_most_used_tab: true,
+        terminal: "",
+        refresh_interval: 0
     })
     property int visibleLimit: 16
     property int totalFilteredCount: 0
@@ -54,24 +61,29 @@ PlasmoidItem {
     property string contextItemPath: ""
     property string contextItemKind: "file"
     property bool contextItemExists: true
+    property bool contextItemFavorite: false
 
     // Recent items
     // ------------------------------------------------------------------
     property var vscodeItems: []
     property var filesItems: []
     property var foldersItems: []
+    property var mostUsedItems: []
 
     ListModel { id: vscodeModel }
     ListModel { id: filesModel }
     ListModel { id: foldersModel }
+    ListModel { id: mostUsedModel }
 
     readonly property var currentModel: currentTabIndex === 0 ? vscodeModel
                                        : currentTabIndex === 1 ? filesModel
-                                       : foldersModel
+                                       : currentTabIndex === 2 ? foldersModel
+                                       : mostUsedModel
 
     readonly property var currentItems: currentTabIndex === 0 ? vscodeItems
                                        : currentTabIndex === 1 ? filesItems
-                                       : foldersItems
+                                       : currentTabIndex === 2 ? foldersItems
+                                       : mostUsedItems
 
     // Paths and helpers
     // ------------------------------------------------------------------
@@ -114,7 +126,8 @@ PlasmoidItem {
         const tabs = [
             root.widgetConfig.show_vscode_tab !== false,
             root.widgetConfig.show_files_tab !== false,
-            root.widgetConfig.show_directories_tab !== false
+            root.widgetConfig.show_directories_tab !== false,
+            root.widgetConfig.show_most_used_tab !== false
         ]
         if (tabs[tabBar.currentIndex]) {
             return
@@ -125,6 +138,28 @@ PlasmoidItem {
                 return
             }
         }
+    }
+
+    function formatRelativeTime(timestampSec) {
+        const ts = Number(timestampSec)
+        if (!ts || ts <= 0) return ""
+
+        const nowSec = Math.floor(Date.now() / 1000)
+        const diff = Math.max(0, nowSec - ts)
+
+        if (diff < 60) return "just now"
+        if (diff < 3600) {
+            const mins = Math.floor(diff / 60)
+            return mins + (mins === 1 ? " min ago" : " mins ago")
+        }
+        if (diff < 86400) {
+            const hours = Math.floor(diff / 3600)
+            return hours + (hours === 1 ? " h ago" : " h ago")
+        }
+        const days = Math.floor(diff / 86400)
+        if (days === 1) return "yesterday"
+        if (days < 30) return days + " days ago"
+        return new Date(ts * 1000).toLocaleDateString()
     }
 
     // Item type helpers
@@ -175,16 +210,19 @@ PlasmoidItem {
                 name: String(item.name || ""),
                 path: String(item.path || ""),
                 kind: String(item.kind || defaultKind),
-                exists: item.exists !== false
+                exists: item.exists !== false,
+                favorite: Boolean(item.favorite),
+                timestamp: Number(item.timestamp || 0)
             })
         }
         return out
     }
 
-    function refresh() {
+    function refresh(forceRescan) {
         statusText = "Loading recent items..."
+        const args = forceRescan === true ? "--force-refresh" : ""
 
-        runHelper("", function(cmd, exitCode, exitStatus, stdout, stderr) {
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
             if (exitCode !== 0) {
                 statusText = "Could not refresh recent items."
                 showAlert("Backend error while refreshing recent items.")
@@ -202,10 +240,14 @@ PlasmoidItem {
                 if (payload.config) {
                     root.widgetConfig = payload.config
                 }
+                if (payload.configPath) {
+                    root.userConfigPath = String(payload.configPath)
+                }
 
                 root.vscodeItems = normalizeItemList(payload.vscode, "file")
                 root.filesItems = normalizeItemList(payload.recent_files, "file")
                 root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
+                root.mostUsedItems = normalizeItemList(payload.most_used, "file")
 
                 ensureVisibleTabSelected()
                 resetPagination()
@@ -227,8 +269,12 @@ PlasmoidItem {
         })
     }
 
-    function loadOpenWithApps() {
-        runHelper("--list-apps", function(cmd, exitCode, exitStatus, stdout, stderr) {
+    function loadOpenWithApps(forPath, onLoaded) {
+        const args = forPath
+            ? "--list-apps --for-path " + shQuote(forPath)
+            : "--list-apps"
+
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
             if (exitCode !== 0) {
                 statusText = "Could not load applications."
                 console.log("loadOpenWithApps() failed:", exitCode, exitStatus, stderr)
@@ -244,6 +290,9 @@ PlasmoidItem {
 
                 root.openWithApps = payload.apps || []
                 root.appsConfigPath = payload.appsPath || ""
+                if (onLoaded) {
+                    onLoaded()
+                }
             } catch (e) {
                 statusText = "Could not load application list."
                 console.log("loadOpenWithApps() JSON parsing failed:", e.message)
@@ -321,6 +370,66 @@ PlasmoidItem {
         })
     }
 
+    function openInTerminal(targetPath, itemExists) {
+        if (itemExists === false) {
+            const msg = "Item no longer exists:\n" + targetPath
+            statusText = "Item no longer exists."
+            showAlert(msg)
+            return
+        }
+
+        const args = "--open-terminal " + shQuote(targetPath)
+        holdPopupDuringLaunch()
+
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || (payload && !payload.ok)) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not open terminal."
+                statusText = errMsg
+                showAlert(errMsg)
+                return
+            }
+
+            root.alertText = ""
+            statusText = "Opened in terminal."
+        })
+    }
+
+    function toggleFavorite(targetPath) {
+        const args = "--toggle-favorite " + shQuote(targetPath)
+
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || !payload || !payload.ok) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not update favorite."
+                statusText = errMsg
+                showAlert(errMsg)
+                return
+            }
+
+            statusText = payload.favorite
+                ? "Item pinned to favorites."
+                : "Item removed from favorites."
+            refresh(false)
+        })
+    }
+
     function addOpenWithApp(executablePath) {
         statusText = "Adding application..."
         const args = "--add-app " + shQuote(executablePath)
@@ -343,7 +452,7 @@ PlasmoidItem {
             }
 
             statusText = "Application added."
-            root.loadOpenWithApps()
+            root.loadOpenWithApps(root.selectedOpenWithPath, null)
 
             if (payload.command) {
                 root.openPath(root.selectedOpenWithPath, payload.command)
@@ -361,14 +470,13 @@ PlasmoidItem {
             return
         }
         selectedOpenWithPath = targetPath
-        if (!openWithApps || openWithApps.length === 0) {
-            loadOpenWithApps()
-        }
-        if (anchorItem) {
-            openWithMenu.popup(anchorItem, 0, anchorItem.height)
-        } else {
-            openWithMenu.popup()
-        }
+        loadOpenWithApps(targetPath, function() {
+            if (anchorItem) {
+                openWithMenu.popup(anchorItem, 0, anchorItem.height)
+            } else {
+                openWithMenu.popup()
+            }
+        })
     }
 
     function copyPath(path) {
@@ -468,7 +576,9 @@ PlasmoidItem {
                 display_name: item.name,
                 display_path: item.path,
                 display_kind: item.kind,
-                display_exists: item.exists !== false
+                display_exists: item.exists !== false,
+                display_favorite: Boolean(item.favorite),
+                display_time: formatRelativeTime(item.timestamp)
             })
         }
     }
@@ -521,6 +631,20 @@ PlasmoidItem {
         onTriggered: root.launchingApp = false
     }
 
+    Timer {
+        id: autoRefreshTimer
+        interval: Math.max(5000, Number(root.widgetConfig.refresh_interval) * 1000)
+        repeat: true
+        running: Number(root.widgetConfig.refresh_interval) > 0
+        onTriggered: root.refresh(false)
+    }
+
+    onExpandedChanged: {
+        if (root.expanded) {
+            root.refresh(false)
+        }
+    }
+
     Shortcut {
         sequence: "Escape"
         enabled: root.expanded
@@ -547,7 +671,7 @@ PlasmoidItem {
     }
 
     Component.onCompleted: {
-        Qt.callLater(refresh)
+        Qt.callLater(function() { root.refresh(false) })
     }
 
     Controls.Menu {
@@ -573,7 +697,7 @@ PlasmoidItem {
 
         Controls.MenuItem {
             text: "Reload applications"
-            onTriggered: root.loadOpenWithApps()
+            onTriggered: root.loadOpenWithApps(root.selectedOpenWithPath, null)
         }
 
         Controls.MenuItem {
@@ -608,7 +732,19 @@ PlasmoidItem {
             onTriggered: root.openContainingFolder(root.contextItemPath)
         }
 
+        Controls.MenuItem {
+            text: "Open in Terminal"
+            icon.name: "utilities-terminal"
+            onTriggered: root.openInTerminal(root.contextItemPath, root.contextItemExists)
+        }
+
         Controls.MenuSeparator {}
+
+        Controls.MenuItem {
+            text: root.contextItemFavorite ? "Unpin Favorite" : "Pin to Favorites"
+            icon.name: root.contextItemFavorite ? "non-starred-symbolic" : "starred-symbolic"
+            onTriggered: root.toggleFavorite(root.contextItemPath)
+        }
 
         Controls.MenuItem {
             text: "Copy Path"
@@ -648,7 +784,7 @@ PlasmoidItem {
     fullRepresentation: Item {
         Layout.minimumWidth: Kirigami.Units.gridUnit * 22
         Layout.minimumHeight: Kirigami.Units.gridUnit * 20
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 30
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 32
         Layout.preferredHeight: Kirigami.Units.gridUnit * 34
 
         ColumnLayout {
@@ -681,8 +817,8 @@ PlasmoidItem {
                     text: "Refresh"
                     icon.name: "view-refresh"
                     onClicked: {
-                        refresh()
-                        loadOpenWithApps()
+                        refresh(true)
+                        loadOpenWithApps(null, null)
                     }
                 }
             }
@@ -725,6 +861,11 @@ PlasmoidItem {
                 PlasmaComponents.TabButton {
                     text: "Folders"
                     visible: root.widgetConfig.show_directories_tab !== false
+                    width: visible ? implicitWidth : 0
+                }
+                PlasmaComponents.TabButton {
+                    text: "Most Used"
+                    visible: root.widgetConfig.show_most_used_tab !== false
                     width: visible ? implicitWidth : 0
                 }
             }
@@ -799,6 +940,7 @@ PlasmoidItem {
                                 root.contextItemPath = model.display_path
                                 root.contextItemKind = model.display_kind
                                 root.contextItemExists = model.display_exists
+                                root.contextItemFavorite = model.display_favorite
                                 itemContextMenu.popup()
                             }
                         }
@@ -807,15 +949,30 @@ PlasmoidItem {
                             id: itemLayout
                             spacing: Kirigami.Units.smallSpacing
 
-                            // Name + Not found tag + kind tag
+                            // Name + favorite + Not found + kind tag
                             RowLayout {
                                 Layout.fillWidth: true
+
+                                Kirigami.Icon {
+                                    visible: model.display_favorite
+                                    source: "starred-symbolic"
+                                    implicitWidth: Kirigami.Units.iconSizes.small
+                                    implicitHeight: Kirigami.Units.iconSizes.small
+                                    color: Kirigami.Theme.neutralTextColor
+                                }
 
                                 PlasmaComponents.Label {
                                     text: model.display_name
                                     font.bold: true
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
+                                }
+
+                                PlasmaComponents.Label {
+                                    visible: model.display_time.length > 0
+                                    text: model.display_time
+                                    opacity: 0.6
+                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
                                 }
 
                                 Rectangle {
@@ -887,6 +1044,16 @@ PlasmoidItem {
                                     onClicked: root.showOpenWithMenu(
                                         model.display_path,
                                         openWithButton,
+                                        model.display_exists
+                                    )
+                                }
+
+                                Controls.Button {
+                                    id: terminalButton
+                                    text: "Terminal"
+                                    icon.name: "utilities-terminal"
+                                    onClicked: root.openInTerminal(
+                                        model.display_path,
                                         model.display_exists
                                     )
                                 }
