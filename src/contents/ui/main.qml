@@ -961,6 +961,7 @@ PlasmoidItem {
                     }
 
                     delegate: Controls.ItemDelegate {
+                        id: itemDelegate
                         width: listView.width
                         implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
                         opacity: model.display_exists ? 1.0 : 0.65
@@ -977,7 +978,7 @@ PlasmoidItem {
                                 root.contextItemKind = model.display_kind
                                 root.contextItemExists = model.display_exists
                                 root.contextItemFavorite = model.display_favorite
-                                itemContextMenu.popup()
+                                itemContextMenu.popup(itemDelegate, mouse.x, mouse.y)
                             }
                         }
 
