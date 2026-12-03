@@ -49,7 +49,7 @@ Fora de âmbito: guardar ou editar o conteúdo dos ficheiros, fixar pastas na ab
 |---|---|---|---|---|
 | RF-58 | Permitir mostrar ou ocultar a aba Pinned nas definições de visibilidade das abas. | Baixa | ✅ | `show_pinned_tab` é validado no backend e editável na página de configurações. |
 | RF-59 | Incluir os itens Pinned na pesquisa da aba ativa, respeitando a paginação atual. | Média | ✅ | A lista Pinned usa a pesquisa fuzzy e a paginação comuns às restantes abas. |
-| RF-60 | Permitir arrastar uma pasta recente como arquivo ZIP para uma aplicação compatível ou para o gestor de ficheiros. | Média | ✅ | **ZIP & Drag** prepara o arquivo durante o gesto, inclui a pasta de topo e ignora conteúdo oculto, diretórios comuns de dependências/ficheiros gerados e ligações simbólicas. O temporário é removido no fim do arrasto; arquivos abandonados com mais de 24 horas são removidos no início da próxima exportação. Falta validação em destinos externos. |
+| RF-60 | Permitir arrastar uma pasta recente como arquivo ZIP para uma aplicação compatível ou para o gestor de ficheiros. | Média | ✅ | **ZIP & Drag** prepara o arquivo durante o gesto, inclui a pasta de topo e ignora conteúdo oculto, diretórios comuns de dependências/ficheiros gerados e ligações simbólicas. O ZIP aceite pelo destino mantém-se disponível por 24 horas para abrir, extrair ou criar uma ligação; gestos cancelados são limpos imediatamente. Arquivos expirados são removidos no início da próxima exportação. Falta validação em destinos externos. |
 
 ---
 
@@ -62,7 +62,7 @@ Fora de âmbito: guardar ou editar o conteúdo dos ficheiros, fixar pastas na ab
 | RNF-28 | Interoperabilidade | O arrastar para fora disponibiliza URLs locais num formato aceite por aplicações compatíveis. | ⚠️ | Exporta `text/uri-list` com ação de cópia; ainda não foi verificado com aplicações de destino específicas. |
 | RNF-29 | Robustez de caminhos | Caminhos com espaços, acentos e caracteres especiais continuam válidos em todas as operações de fixação e arrastar. | ✅ | O backend normaliza caminhos e gera URLs com `Path.as_uri()`; o QML descodifica URLs locais e faz quoting dos argumentos. |
 | RNF-30 | Usabilidade | A aba e as ações seguem o idioma e o estilo visual já usados pelo plasmoid. | ✅ | Textos da aba e das ações seguem o idioma inglês e os controlos existentes. |
-| RNF-31 | Segurança e temporários | Arquivos ZIP temporários são criados numa cache privada do utilizador, removidos ao terminar o arrasto e limpos numa exportação posterior quando já têm mais de 24 horas. | ✅ | A cache usa permissões `0700`, os arquivos `0600`; ligações simbólicas e conteúdo oculto são ignorados. |
+| RNF-31 | Segurança e temporários | Arquivos ZIP temporários são criados numa cache privada; após uma entrega aceite ficam disponíveis por 24 horas e arquivos expirados são limpos numa exportação posterior. | ✅ | A cache usa permissões `0700`, os arquivos `0600`; ligações simbólicas e conteúdo oculto são ignorados. Arrastos cancelados são limpos imediatamente. |
 
 ---
 
@@ -97,4 +97,4 @@ Fora de âmbito: guardar ou editar o conteúdo dos ficheiros, fixar pastas na ab
 7. Arrastar um ficheiro Pinned para uma aplicação compatível ou para o gestor de ficheiros disponibiliza o ficheiro e não o move nem o copia automaticamente.
 8. A pesquisa, a paginação, o estado vazio e as mensagens de erro funcionam na nova aba.
 9. Caminhos com espaços, acentos e caracteres especiais funcionam no seletor, na persistência e em ambos os sentidos do arrastar e largar.
-10. Arrastar uma pasta recente disponibiliza um ZIP com a pasta de topo, sem conteúdo oculto, diretórios gerados/dependências ou ligações simbólicas; o ZIP temporário é eliminado após o arrasto.
+10. Arrastar uma pasta recente disponibiliza um ZIP com a pasta de topo, sem conteúdo oculto, diretórios gerados/dependências ou ligações simbólicas; após uma entrega aceite, o ZIP continua disponível para abrir, extrair ou criar uma ligação durante 24 horas.

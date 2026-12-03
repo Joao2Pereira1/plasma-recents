@@ -1318,7 +1318,9 @@ PlasmoidItem {
                                     Drag.active: pinnedDragHandler.active
                                         && (folderDrag ? dragReady : true)
                                     Drag.keys: ["pinned-file"]
-                                    Drag.supportedActions: Qt.CopyAction
+                                    Drag.supportedActions: folderDrag
+                                        ? Qt.CopyAction | Qt.LinkAction
+                                        : Qt.CopyAction
                                     Drag.mimeData: ({
                                         "text/uri-list": (folderDrag ? dragUrl : model.display_url) + "\r\n"
                                     })
@@ -1326,11 +1328,17 @@ PlasmoidItem {
                                         root.externalDragActive = true
                                     }
                                     Drag.onDragFinished: function(dropAction) {
-                                        if (dragToken.length > 0) {
+                                        const archiveWasDropped = dropAction === Qt.CopyAction
+                                            || dropAction === Qt.LinkAction
+                                        if (dragToken.length > 0 && !archiveWasDropped) {
                                             root.runHelper(
                                                 "--cleanup-drag-export " + root.shQuote(dragToken),
                                                 function() {}
                                             )
+                                        } else if (dragToken.length > 0) {
+                                            root.statusText = dropAction === Qt.LinkAction
+                                                ? "ZIP linked; it remains available for 24 hours."
+                                                : "ZIP copied; it remains available for 24 hours."
                                         }
                                         dragToken = ""
                                         dragUrl = ""
