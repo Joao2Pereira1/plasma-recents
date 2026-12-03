@@ -13,6 +13,7 @@ Development continues on the next release.
 
 * Curated Pinned tab for local files, with file selection, context-menu actions, drag-and-drop import/export, and manual ordering.
 * Independent persistent storage for pinned files and configurable visibility for the Pinned tab.
+* Drag recent files from the Files tab to compatible applications using local file URLs.
 
 ## [0.5.0-beta] - 2026-08-25
 

@@ -71,7 +71,7 @@ Keep a curated list of local files in its own tab, independent of recent history
 
 🖱️ **Drag and Drop**
 
-Drag pinned files to compatible applications or the file manager. Dropping local files into the Pinned tab adds them to the list.
+Drag files from the Files or Pinned tab to compatible applications or the file manager. Dropping local files into the Pinned tab adds them to the list.
 
 📋 **Copy Path**  
 Quickly copy the full path of an item.
