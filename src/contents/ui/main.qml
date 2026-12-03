@@ -24,7 +24,9 @@ PlasmoidItem {
     Plasmoid.icon: Qt.resolvedUrl("../icons/icon.svg")
     Plasmoid.title: "Recents Tracker"
     preferredRepresentation: compactRepresentation
-    hideOnWindowDeactivate: !root.pinned && !root.launchingApp
+    hideOnWindowDeactivate: !root.pinned
+        && !root.launchingApp
+        && !root.externalDragActive
 
     // UI state
     // ------------------------------------------------------------------
@@ -40,6 +42,7 @@ PlasmoidItem {
 
     property bool pinned: false
     property bool launchingApp: false
+    property bool externalDragActive: false
 
     property var widgetConfig: ({
         max_items: 50,
@@ -796,6 +799,8 @@ PlasmoidItem {
     onExpandedChanged: {
         if (root.expanded) {
             root.refresh(false)
+        } else {
+            root.externalDragActive = false
         }
     }
 
@@ -1189,25 +1194,56 @@ PlasmoidItem {
                             RowLayout {
                                 Layout.fillWidth: true
 
-                                Item {
-                                    id: pinnedDragHandle
+                                Rectangle {
+                                    id: fileDragHandle
                                     visible: (root.currentTabIndex === 4
                                         || root.currentTabIndex === 1)
                                         && model.display_kind === "file"
                                         && model.display_exists
                                         && model.display_url.length > 0
-                                    Layout.preferredWidth: visible
-                                        ? Kirigami.Units.iconSizes.small : 0
-                                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                    implicitWidth: dragLabel.implicitWidth
+                                        + dragIcon.implicitWidth
+                                        + Kirigami.Units.largeSpacing * 2
+                                        + Kirigami.Units.smallSpacing
+                                    implicitHeight: Math.max(
+                                        dragLabel.implicitHeight,
+                                        dragIcon.implicitHeight
+                                    ) + Kirigami.Units.smallSpacing * 2
+                                    Layout.preferredWidth: visible ? implicitWidth : 0
+                                    Layout.preferredHeight: visible ? implicitHeight : 0
+                                    Layout.alignment: Qt.AlignVCenter
+                                    radius: Kirigami.Units.smallSpacing
+                                    color: root.transparentColor(
+                                        Kirigami.Theme.highlightColor,
+                                        0.12
+                                    )
+                                    border.color: root.transparentColor(
+                                        Kirigami.Theme.highlightColor,
+                                        0.5
+                                    )
+                                    border.width: 1
                                     property string pinnedDragPath:
                                         root.currentTabIndex === 4
                                         ? model.display_path
                                         : ""
 
-                                    Kirigami.Icon {
-                                        anchors.fill: parent
-                                        source: "handle-sort"
-                                        opacity: 0.65
+                                    RowLayout {
+                                        anchors.centerIn: parent
+                                        spacing: Kirigami.Units.smallSpacing
+
+                                        Kirigami.Icon {
+                                            id: dragIcon
+                                            source: "handle-sort"
+                                            implicitWidth: Kirigami.Units.iconSizes.small
+                                            implicitHeight: Kirigami.Units.iconSizes.small
+                                        }
+
+                                        PlasmaComponents.Label {
+                                            id: dragLabel
+                                            text: "Drag"
+                                            font.bold: true
+                                            color: Kirigami.Theme.highlightColor
+                                        }
                                     }
 
                                     Drag.dragType: Drag.Automatic
@@ -1217,10 +1253,19 @@ PlasmoidItem {
                                     Drag.mimeData: ({
                                         "text/uri-list": model.display_url + "\r\n"
                                     })
+                                    Drag.onDragStarted: {
+                                        root.externalDragActive = true
+                                    }
+                                    Drag.onDragFinished: function(dropAction) {
+                                        root.externalDragActive = false
+                                    }
 
                                     DragHandler {
                                         id: pinnedDragHandler
                                         target: null
+                                        cursorShape: active
+                                            ? Qt.ClosedHandCursor
+                                            : Qt.OpenHandCursor
                                     }
                                 }
 
