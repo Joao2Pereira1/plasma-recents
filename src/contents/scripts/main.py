@@ -24,9 +24,13 @@ from config_loader import (
     save_config,
 )
 from history import (
+    add_pinned_file,
     apply_favorites,
     build_most_used_items,
+    list_pinned_items,
     load_history,
+    remove_pinned_file,
+    reorder_pinned_files,
     toggle_favorite,
 )
 from logger import log
@@ -181,6 +185,21 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="pin or unpin a path in history.json favorites",
     )
+    parser.add_argument(
+        "--add-pinned",
+        metavar="PATH",
+        help="add an existing file to the independent pinned-files list",
+    )
+    parser.add_argument(
+        "--remove-pinned",
+        metavar="PATH",
+        help="remove a file from the pinned-files list",
+    )
+    parser.add_argument(
+        "--reorder-pinned",
+        metavar="JSON",
+        help="save a JSON array with the complete pinned-file order",
+    )
     return parser
 
 
@@ -287,6 +306,31 @@ def main(argv: list[str] | None = None) -> int:
             emit(result)
             return 0 if result.get("ok") else 1
 
+        if args.add_pinned is not None:
+            result = add_pinned_file(args.add_pinned)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
+        if args.remove_pinned is not None:
+            result = remove_pinned_file(args.remove_pinned)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
+        if args.reorder_pinned is not None:
+            try:
+                paths = json.loads(args.reorder_pinned)
+            except json.JSONDecodeError as exc:
+                emit(
+                    {
+                        "ok": False,
+                        "error": f"Invalid pinned order JSON: {exc}",
+                    }
+                )
+                return 1
+            result = reorder_pinned_files(paths)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
         if args.open is not None:
             log.info(
                 f"Opening target path '{args.open}' using app '{args.app}'"
@@ -369,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
                 "recent_files": recent_files,
                 "recent_dirs": recent_dirs,
                 "most_used": most_used,
+                "pinned": list_pinned_items(),
                 "favorites": favorites,
                 "errors": vscode_errors,
             }
