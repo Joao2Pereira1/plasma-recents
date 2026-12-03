@@ -45,6 +45,7 @@ from open_with_app import (
 )
 from terminal import open_terminal
 from utils.copy_path import copy_path_result
+from utils.drag_export import cleanup_drag_export, create_folder_zip
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items
 from xbel_logic.extract_items import get_xbel_recent_items
@@ -185,6 +186,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="copy the given path to the system clipboard",
     )
     parser.add_argument(
+        "--create-folder-zip",
+        metavar="PATH",
+        help="create a temporary ZIP archive for dragging a folder",
+    )
+    parser.add_argument(
+        "--cleanup-drag-export",
+        metavar="TOKEN",
+        help="remove a temporary archive created for a folder drag",
+    )
+    parser.add_argument(
         "--config-path",
         action="store_true",
         help="show the path to config.json",
@@ -235,6 +246,16 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.copy_path is not None:
             result = copy_path_result(args.copy_path)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
+        if args.create_folder_zip is not None:
+            result = create_folder_zip(args.create_folder_zip)
+            emit(result)
+            return 0 if result.get("ok") else 1
+
+        if args.cleanup_drag_export is not None:
+            result = cleanup_drag_export(args.cleanup_drag_export)
             emit(result)
             return 0 if result.get("ok") else 1
 
