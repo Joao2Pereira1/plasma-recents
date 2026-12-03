@@ -1191,11 +1191,18 @@ PlasmoidItem {
 
                                 Item {
                                     id: pinnedDragHandle
-                                    visible: root.currentTabIndex === 4
+                                    visible: (root.currentTabIndex === 4
+                                        || root.currentTabIndex === 1)
+                                        && model.display_kind === "file"
+                                        && model.display_exists
+                                        && model.display_url.length > 0
                                     Layout.preferredWidth: visible
                                         ? Kirigami.Units.iconSizes.small : 0
                                     Layout.preferredHeight: Kirigami.Units.iconSizes.small
-                                    property string pinnedDragPath: model.display_path
+                                    property string pinnedDragPath:
+                                        root.currentTabIndex === 4
+                                        ? model.display_path
+                                        : ""
 
                                     Kirigami.Icon {
                                         anchors.fill: parent

@@ -15,6 +15,7 @@ management, opening paths, and clipboard utilities.
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from config_loader import (
@@ -53,6 +54,24 @@ def emit(payload: dict[str, Any]) -> None:
     """Print a JSON payload to stdout for the QML frontend."""
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def _add_local_file_urls(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return file items with percent-encoded local URLs for drag-and-drop."""
+    result: list[dict[str, Any]] = []
+    for item in items:
+        item_copy = dict(item)
+        path = str(item_copy.get("path", ""))
+        kind = str(item_copy.get("kind", "file"))
+        if path and kind == "file":
+            try:
+                item_copy["url"] = Path(path).expanduser().resolve(
+                    strict=False
+                ).as_uri()
+            except (OSError, RuntimeError, ValueError):
+                item_copy["url"] = ""
+        result.append(item_copy)
+    return result
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -429,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
                 "config": config,
                 "configPath": str(config_path()),
                 "vscode": vscode_items,
-                "recent_files": recent_files,
+                "recent_files": _add_local_file_urls(recent_files),
                 "recent_dirs": recent_dirs,
                 "most_used": most_used,
                 "pinned": list_pinned_items(),
