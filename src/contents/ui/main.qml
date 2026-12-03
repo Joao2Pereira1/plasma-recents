@@ -478,11 +478,108 @@ PlasmoidItem {
                 return
             }
 
+            root.pinnedItems = normalizeItemList(payload.pinned, "file")
+            applyFilter()
             statusText = shouldPin
                 ? (payload.added ? "File added to Pinned." : "File is already pinned.")
                 : "File removed from Pinned."
-            refresh(false)
         })
+    }
+
+    function addPinnedFiles(paths) {
+        const validPaths = paths.filter(function(path) {
+            return Boolean(path)
+        })
+        if (validPaths.length === 0) return
+
+        const args = validPaths.map(function(path) {
+            return "--add-pinned " + shQuote(path)
+        }).join(" ")
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || !payload || !payload.ok) {
+                const errors = payload && Array.isArray(payload.errors)
+                    ? payload.errors
+                    : [payload && payload.error
+                        ? payload.error
+                        : "Could not add dropped files to Pinned."]
+                statusText = "Some files could not be added to Pinned."
+                showAlert(errors.join("\n"))
+            } else if (payload.added_count === 0) {
+                statusText = "Dropped files are already pinned."
+            } else {
+                statusText = payload.added_count === 1
+                    ? "File added to Pinned."
+                    : payload.added_count + " files added to Pinned."
+            }
+
+            if (payload && Array.isArray(payload.pinned)) {
+                root.pinnedItems = normalizeItemList(payload.pinned, "file")
+                applyFilter()
+            }
+        })
+    }
+
+    function movePinnedFile(sourcePath, targetPath) {
+        if (sourcePath === targetPath) return
+
+        const orderedPaths = root.pinnedItems.map(function(item) {
+            return item.path
+        })
+        const sourceIndex = orderedPaths.indexOf(sourcePath)
+        const targetIndex = orderedPaths.indexOf(targetPath)
+        if (sourceIndex < 0 || targetIndex < 0) return
+
+        const movedPath = orderedPaths.splice(sourceIndex, 1)[0]
+        orderedPaths.splice(targetIndex, 0, movedPath)
+        const args = "--reorder-pinned " + shQuote(JSON.stringify(orderedPaths))
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || !payload || !payload.ok) {
+                const errMsg = payload && payload.error
+                    ? payload.error
+                    : "Could not save the Pinned order."
+                statusText = errMsg
+                showAlert(errMsg)
+                return
+            }
+
+            root.pinnedItems = normalizeItemList(payload.pinned, "file")
+            applyFilter()
+            statusText = "Pinned order updated."
+        })
+    }
+
+    function acceptDroppedUrls(urls) {
+        const paths = []
+        let ignoredCount = 0
+        for (let i = 0; i < urls.length; ++i) {
+            const url = String(urls[i])
+            if (url.startsWith("file://")) {
+                paths.push(localPathFromUrl(url))
+            } else {
+                ignoredCount += 1
+            }
+        }
+        if (ignoredCount > 0) {
+            showAlert("Only local file URLs can be added to Pinned.")
+        }
+        if (paths.length === 0 && ignoredCount === 0) {
+            statusText = "No local files were dropped."
+        }
+        addPinnedFiles(paths)
     }
 
     function addOpenWithApp(executablePath) {
@@ -1092,6 +1189,34 @@ PlasmoidItem {
                             RowLayout {
                                 Layout.fillWidth: true
 
+                                Item {
+                                    id: pinnedDragHandle
+                                    visible: root.currentTabIndex === 4
+                                    Layout.preferredWidth: visible
+                                        ? Kirigami.Units.iconSizes.small : 0
+                                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                    property string pinnedDragPath: model.display_path
+
+                                    Kirigami.Icon {
+                                        anchors.fill: parent
+                                        source: "handle-sort"
+                                        opacity: 0.65
+                                    }
+
+                                    Drag.dragType: Drag.Automatic
+                                    Drag.active: pinnedDragHandler.active
+                                    Drag.keys: ["pinned-file"]
+                                    Drag.supportedActions: Qt.CopyAction
+                                    Drag.mimeData: ({
+                                        "text/uri-list": model.display_url + "\r\n"
+                                    })
+
+                                    DragHandler {
+                                        id: pinnedDragHandler
+                                        target: null
+                                    }
+                                }
+
                                 Kirigami.Icon {
                                     visible: model.display_favorite
                                     source: "starred-symbolic"
@@ -1239,6 +1364,82 @@ PlasmoidItem {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        DropArea {
+            id: pinnedDropArea
+            anchors.fill: parent
+            enabled: root.currentTabIndex === 4
+            z: 1
+
+            function acceptPinnedDrop(drag) {
+                const listPoint = listView.mapFromItem(
+                    pinnedDropArea,
+                    drag.x,
+                    drag.y
+                )
+                const overList = listPoint.x >= 0
+                    && listPoint.y >= 0
+                    && listPoint.x <= listView.width
+                    && listPoint.y <= listView.height
+                const isInternalPinnedDrag = drag.source
+                    && Boolean(drag.source.pinnedDragPath)
+                drag.accepted = overList
+                    && (drag.hasUrls || isInternalPinnedDrag)
+                if (drag.accepted) {
+                    drag.accept(Qt.CopyAction)
+                }
+            }
+
+            onEntered: function(drag) {
+                acceptPinnedDrop(drag)
+            }
+
+            onPositionChanged: function(drag) {
+                acceptPinnedDrop(drag)
+            }
+
+            onDropped: function(drop) {
+                const listPoint = listView.mapFromItem(
+                    pinnedDropArea,
+                    drop.x,
+                    drop.y
+                )
+                const overList = listPoint.x >= 0
+                    && listPoint.y >= 0
+                    && listPoint.x <= listView.width
+                    && listPoint.y <= listView.height
+                if (!overList) return
+
+                const sourcePath = drop.source
+                    ? String(drop.source.pinnedDragPath || "")
+                    : ""
+                if (sourcePath) {
+                    const contentPoint = listView.mapToItem(
+                        listView.contentItem,
+                        listPoint.x,
+                        listPoint.y
+                    )
+                    const targetIndex = listView.indexAt(
+                        contentPoint.x,
+                        contentPoint.y
+                    )
+                    if (targetIndex >= 0) {
+                        const targetItem = listView.model.get(targetIndex)
+                        root.movePinnedFile(
+                            sourcePath,
+                            targetItem.display_path
+                        )
+                    }
+                    drop.accept(Qt.CopyAction)
+                    return
+                }
+
+                if (drop.hasUrls) {
+                    drop.accept(Qt.CopyAction)
+                    root.acceptDroppedUrls(drop.urls)
                 }
             }
         }

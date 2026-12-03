@@ -189,12 +189,22 @@ def add_pinned_file(path: str) -> dict[str, Any]:
 
     pinned = load_pinned_files()
     if normalized in pinned:
-        return {"ok": True, "path": normalized, "added": False}
+        return {
+            "ok": True,
+            "path": normalized,
+            "added": False,
+            "pinned": list_pinned_items(),
+        }
 
     pinned.append(normalized)
     if not save_pinned_files(pinned):
         return {"ok": False, "error": "Could not save pinned files."}
-    return {"ok": True, "path": normalized, "added": True}
+    return {
+        "ok": True,
+        "path": normalized,
+        "added": True,
+        "pinned": list_pinned_items(),
+    }
 
 
 def remove_pinned_file(path: str) -> dict[str, Any]:
@@ -205,12 +215,22 @@ def remove_pinned_file(path: str) -> dict[str, Any]:
     normalized = _normalize_path(path)
     pinned = load_pinned_files()
     if normalized not in pinned:
-        return {"ok": True, "path": normalized, "removed": False}
+        return {
+            "ok": True,
+            "path": normalized,
+            "removed": False,
+            "pinned": list_pinned_items(),
+        }
 
     pinned.remove(normalized)
     if not save_pinned_files(pinned):
         return {"ok": False, "error": "Could not save pinned files."}
-    return {"ok": True, "path": normalized, "removed": True}
+    return {
+        "ok": True,
+        "path": normalized,
+        "removed": True,
+        "pinned": list_pinned_items(),
+    }
 
 
 def reorder_pinned_files(paths: Any) -> dict[str, Any]:
@@ -228,7 +248,11 @@ def reorder_pinned_files(paths: Any) -> dict[str, Any]:
 
     if not save_pinned_files(normalized):
         return {"ok": False, "error": "Could not save pinned files."}
-    return {"ok": True, "paths": normalized}
+    return {
+        "ok": True,
+        "paths": normalized,
+        "pinned": list_pinned_items(),
+    }
 
 
 def item_type_key(path: str) -> str:

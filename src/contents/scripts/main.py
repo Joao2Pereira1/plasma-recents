@@ -188,6 +188,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--add-pinned",
         metavar="PATH",
+        action="append",
         help="add an existing file to the independent pinned-files list",
     )
     parser.add_argument(
@@ -307,9 +308,27 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result.get("ok") else 1
 
         if args.add_pinned is not None:
-            result = add_pinned_file(args.add_pinned)
-            emit(result)
-            return 0 if result.get("ok") else 1
+            results = [add_pinned_file(path) for path in args.add_pinned]
+            errors = [
+                result.get("error")
+                for result in results
+                if not result.get("ok")
+            ]
+            payload = {
+                "ok": not errors,
+                "added_count": sum(
+                    1 for result in results if result.get("added")
+                ),
+                "errors": errors,
+                "pinned": list_pinned_items(),
+            }
+            if len(results) == 1:
+                payload["path"] = results[0].get("path", "")
+                payload["added"] = results[0].get("added", False)
+                if errors:
+                    payload["error"] = errors[0]
+            emit(payload)
+            return 0 if not errors else 1
 
         if args.remove_pinned is not None:
             result = remove_pinned_file(args.remove_pinned)
