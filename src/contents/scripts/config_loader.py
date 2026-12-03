@@ -19,6 +19,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "show_files_tab": True,
     "show_directories_tab": True,
     "show_most_used_tab": True,
+    "show_pinned_tab": True,
     "terminal": "",
     "refresh_interval": 0,
 }
@@ -66,6 +67,7 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
         "show_files_tab",
         "show_directories_tab",
         "show_most_used_tab",
+        "show_pinned_tab",
     ):
         if isinstance(raw.get(bool_key), bool):
             validated[bool_key] = raw[bool_key]

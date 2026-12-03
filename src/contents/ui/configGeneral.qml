@@ -55,6 +55,7 @@ Controls.ScrollView {
                 showFilesCheck.checked = cfg.show_files_tab !== false
                 showDirsCheck.checked = cfg.show_directories_tab !== false
                 showMostUsedCheck.checked = cfg.show_most_used_tab !== false
+                showPinnedCheck.checked = cfg.show_pinned_tab !== false
                 vscodeDbField.text = String(cfg.vscode_db_path || "")
                 terminalField.text = String(cfg.terminal || "")
 
@@ -97,6 +98,7 @@ Controls.ScrollView {
             show_files_tab: showFilesCheck.checked,
             show_directories_tab: showDirsCheck.checked,
             show_most_used_tab: showMostUsedCheck.checked,
+            show_pinned_tab: showPinnedCheck.checked,
             vscode_db_path: vscodeDbField.text.trim(),
             terminal: terminalField.text.trim(),
             excluded_directories: excluded
@@ -236,6 +238,13 @@ Controls.ScrollView {
         Controls.CheckBox {
             id: showMostUsedCheck
             text: "Show Most Used tab"
+            checked: true
+            onToggled: configPage.unsavedChanges = true
+        }
+
+        Controls.CheckBox {
+            id: showPinnedCheck
+            text: "Show Pinned tab"
             checked: true
             onToggled: configPage.unsavedChanges = true
         }

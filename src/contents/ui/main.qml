@@ -51,6 +51,7 @@ PlasmoidItem {
         show_files_tab: true,
         show_directories_tab: true,
         show_most_used_tab: true,
+        show_pinned_tab: true,
         terminal: "",
         refresh_interval: 0
     })
@@ -63,6 +64,7 @@ PlasmoidItem {
         + (widgetConfig.show_files_tab !== false ? 1 : 0)
         + (widgetConfig.show_directories_tab !== false ? 1 : 0)
         + (widgetConfig.show_most_used_tab !== false ? 1 : 0)
+        + (widgetConfig.show_pinned_tab !== false ? 1 : 0)
     )
 
     // Context menu target metadata
@@ -70,6 +72,7 @@ PlasmoidItem {
     property string contextItemKind: "file"
     property bool contextItemExists: true
     property bool contextItemFavorite: false
+    property bool contextItemPinned: false
 
     // Recent items
     // ------------------------------------------------------------------
@@ -77,21 +80,25 @@ PlasmoidItem {
     property var filesItems: []
     property var foldersItems: []
     property var mostUsedItems: []
+    property var pinnedItems: []
 
     ListModel { id: vscodeModel }
     ListModel { id: filesModel }
     ListModel { id: foldersModel }
     ListModel { id: mostUsedModel }
+    ListModel { id: pinnedModel }
 
     readonly property var currentModel: currentTabIndex === 0 ? vscodeModel
                                        : currentTabIndex === 1 ? filesModel
                                        : currentTabIndex === 2 ? foldersModel
-                                       : mostUsedModel
+                                       : currentTabIndex === 3 ? mostUsedModel
+                                       : pinnedModel
 
     readonly property var currentItems: currentTabIndex === 0 ? vscodeItems
                                        : currentTabIndex === 1 ? filesItems
                                        : currentTabIndex === 2 ? foldersItems
-                                       : mostUsedItems
+                                       : currentTabIndex === 3 ? mostUsedItems
+                                       : pinnedItems
 
     // Paths and helpers
     // ------------------------------------------------------------------
@@ -135,7 +142,8 @@ PlasmoidItem {
             root.widgetConfig.show_vscode_tab !== false,
             root.widgetConfig.show_files_tab !== false,
             root.widgetConfig.show_directories_tab !== false,
-            root.widgetConfig.show_most_used_tab !== false
+            root.widgetConfig.show_most_used_tab !== false,
+            root.widgetConfig.show_pinned_tab !== false
         ]
         if (tabs[root.currentTabIndex]) {
             return
@@ -220,6 +228,7 @@ PlasmoidItem {
                 kind: String(item.kind || defaultKind),
                 exists: item.exists !== false,
                 favorite: Boolean(item.favorite),
+                url: String(item.url || ""),
                 timestamp: Number(item.timestamp || 0)
             })
         }
@@ -265,6 +274,7 @@ PlasmoidItem {
             root.filesItems = normalizeItemList(payload.recent_files, "file")
             root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
             root.mostUsedItems = normalizeItemList(payload.most_used, "file")
+            root.pinnedItems = normalizeItemList(payload.pinned, "file")
 
             ensureVisibleTabSelected()
             resetPagination()
@@ -441,6 +451,40 @@ PlasmoidItem {
         })
     }
 
+    function isPinnedPath(targetPath) {
+        return root.pinnedItems.some(function(item) {
+            return item.path === targetPath
+        })
+    }
+
+    function setPinned(targetPath, shouldPin) {
+        const option = shouldPin ? "--add-pinned " : "--remove-pinned "
+        const args = option + shQuote(targetPath)
+
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try {
+                payload = parseJsonResponse(stdout)
+            } catch (e) {
+                payload = null
+            }
+
+            if (exitCode !== 0 || !payload || !payload.ok) {
+                const errMsg = (payload && payload.error)
+                    ? payload.error
+                    : "Could not update Pinned files."
+                statusText = errMsg
+                showAlert(errMsg)
+                return
+            }
+
+            statusText = shouldPin
+                ? (payload.added ? "File added to Pinned." : "File is already pinned.")
+                : "File removed from Pinned."
+            refresh(false)
+        })
+    }
+
     function addOpenWithApp(executablePath) {
         statusText = "Adding application..."
         const args = "--add-app " + shQuote(executablePath)
@@ -589,6 +633,8 @@ PlasmoidItem {
                 display_kind: item.kind,
                 display_exists: item.exists !== false,
                 display_favorite: Boolean(item.favorite),
+                display_pinned: root.isPinnedPath(item.path),
+                display_url: item.url,
                 display_time: formatRelativeTime(item.timestamp)
             })
         }
@@ -681,6 +727,17 @@ PlasmoidItem {
         }
     }
 
+    Dialogs.FileDialog {
+        id: pinnedFileDialog
+        title: "Add file to Pinned"
+        nameFilters: ["All files (*)"]
+
+        onAccepted: {
+            const filePath = root.localPathFromUrl(pinnedFileDialog.selectedFile)
+            root.setPinned(filePath, true)
+        }
+    }
+
     Component.onCompleted: {
         Qt.callLater(function() { root.refresh(false) })
     }
@@ -758,6 +815,14 @@ PlasmoidItem {
         }
 
         Controls.MenuItem {
+            visible: root.currentTabIndex === 4
+                || root.normalizedKind(root.contextItemKind) === "file"
+            text: root.contextItemPinned ? "Remove from Pinned" : "Add to Pinned"
+            icon.name: root.contextItemPinned ? "list-remove" : "list-add"
+            onTriggered: root.setPinned(root.contextItemPath, !root.contextItemPinned)
+        }
+
+        Controls.MenuItem {
             text: "Copy Path"
             icon.name: "edit-copy"
             onTriggered: root.copyPath(root.contextItemPath)
@@ -828,6 +893,15 @@ PlasmoidItem {
                     onToggled: root.pinned = checked
                     Controls.ToolTip.visible: hovered
                     Controls.ToolTip.text: checked ? "Unpin popup" : "Pin popup open"
+                }
+
+                Controls.ToolButton {
+                    visible: root.currentTabIndex === 4
+                    icon.name: "list-add"
+                    onClicked: pinnedFileDialog.open()
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: "Add file to Pinned"
+                    Accessible.name: "Add file to Pinned"
                 }
 
                 Controls.Button {
@@ -903,6 +977,11 @@ PlasmoidItem {
                     visible: root.widgetConfig.show_most_used_tab !== false
                     width: visible ? Math.max(implicitWidth, tabBar.width / root.visibleTabCount) : 0
                 }
+                PlasmaComponents.TabButton {
+                    text: "Pinned"
+                    visible: root.widgetConfig.show_pinned_tab !== false
+                    width: visible ? Math.max(implicitWidth, tabBar.width / root.visibleTabCount) : 0
+                }
             }
 
             // Alert banner for missing items or backend errors
@@ -960,6 +1039,28 @@ PlasmoidItem {
                         }
                     }
 
+                    header: Item {
+                        width: listView.width
+                        height: root.currentTabIndex === 4
+                            && root.totalFilteredCount === 0
+                            ? emptyPinnedLabel.implicitHeight
+                                + Kirigami.Units.largeSpacing
+                            : 0
+
+                        PlasmaComponents.Label {
+                            id: emptyPinnedLabel
+                            anchors.centerIn: parent
+                            visible: root.currentTabIndex === 4
+                                && root.totalFilteredCount === 0
+                            text: root.searchQuery.length > 0
+                                ? "No pinned files match your search."
+                                : "No pinned files yet. Use + or drop files here."
+                            opacity: 0.65
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
                     delegate: Controls.ItemDelegate {
                         id: itemDelegate
                         width: listView.width
@@ -978,6 +1079,7 @@ PlasmoidItem {
                                 root.contextItemKind = model.display_kind
                                 root.contextItemExists = model.display_exists
                                 root.contextItemFavorite = model.display_favorite
+                                root.contextItemPinned = model.display_pinned
                                 itemContextMenu.popup(itemDelegate, mouse.x, mouse.y)
                             }
                         }
