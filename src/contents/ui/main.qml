@@ -1354,6 +1354,7 @@ PlasmoidItem {
                                             }
                                         }
                                     }
+                                }
 
                                 Kirigami.Icon {
                                     visible: model.display_favorite
