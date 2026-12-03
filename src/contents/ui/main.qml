@@ -1196,11 +1196,79 @@ PlasmoidItem {
 
                                 Rectangle {
                                     id: fileDragHandle
-                                    visible: (root.currentTabIndex === 4
-                                        || root.currentTabIndex === 1)
-                                        && model.display_kind === "file"
-                                        && model.display_exists
-                                        && model.display_url.length > 0
+                                    readonly property bool folderDrag:
+                                        ["folder", "project", "pasta", "projeto"].indexOf(
+                                            root.normalizedKind(model.display_kind)
+                                        ) >= 0
+                                    property string dragUrl: ""
+                                    property string dragToken: ""
+                                    property bool dragReady: false
+                                    property bool preparingZip: false
+                                    property bool zipDragCancelled: false
+                                    property bool temporaryFolderZip: folderDrag
+                                        && dragToken.length > 0
+
+                                    function prepareFolderArchive() {
+                                        if (preparingZip || dragToken.length > 0) return
+                                        preparingZip = true
+                                        zipDragCancelled = false
+                                        dragReady = false
+                                        root.externalDragActive = true
+                                        root.statusText = "Preparing folder ZIP..."
+                                        root.runHelper(
+                                            "--create-folder-zip " + root.shQuote(model.display_path),
+                                            function(cmd, exitCode, exitStatus, stdout, stderr) {
+                                                preparingZip = false
+                                                let payload = null
+                                                try {
+                                                    payload = root.parseJsonResponse(stdout)
+                                                } catch (error) {
+                                                    payload = null
+                                                }
+                                                if (!payload || !payload.ok) {
+                                                    root.externalDragActive = false
+                                                    root.statusText = payload && payload.error
+                                                        ? String(payload.error)
+                                                        : "Could not prepare folder ZIP."
+                                                    root.showAlert(root.statusText)
+                                                    return
+                                                }
+                                                if (zipDragCancelled || !pinnedDragHandler.active) {
+                                                    root.runHelper(
+                                                        "--cleanup-drag-export " + root.shQuote(payload.token),
+                                                        function() {}
+                                                    )
+                                                    root.externalDragActive = false
+                                                    return
+                                                }
+                                                dragToken = String(payload.token)
+                                                dragUrl = String(payload.url)
+                                                dragReady = dragUrl.length > 0
+                                                if (!dragReady) {
+                                                    root.runHelper(
+                                                        "--cleanup-drag-export " + root.shQuote(dragToken),
+                                                        function() {}
+                                                    )
+                                                    dragToken = ""
+                                                }
+                                                root.statusText = dragReady
+                                                    ? "Folder ZIP ready to drop."
+                                                    : "Could not prepare folder ZIP."
+                                                if (!dragReady) {
+                                                    root.externalDragActive = false
+                                                    root.showAlert(root.statusText)
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    visible: model.display_exists
+                                        && ((root.currentTabIndex === 4
+                                            && model.display_kind === "file"
+                                            && model.display_url.length > 0)
+                                        || ((root.currentTabIndex !== 4
+                                            || model.display_kind === "file")
+                                            && folderDrag))
                                     implicitWidth: dragLabel.implicitWidth
                                         + dragIcon.implicitWidth
                                         + Kirigami.Units.largeSpacing * 2
@@ -1240,7 +1308,7 @@ PlasmoidItem {
 
                                         PlasmaComponents.Label {
                                             id: dragLabel
-                                            text: "Drag"
+                                            text: fileDragHandle.folderDrag ? "ZIP & Drag" : "Drag"
                                             font.bold: true
                                             color: Kirigami.Theme.highlightColor
                                         }
@@ -1248,15 +1316,26 @@ PlasmoidItem {
 
                                     Drag.dragType: Drag.Automatic
                                     Drag.active: pinnedDragHandler.active
+                                        && (folderDrag ? dragReady : true)
                                     Drag.keys: ["pinned-file"]
                                     Drag.supportedActions: Qt.CopyAction
                                     Drag.mimeData: ({
-                                        "text/uri-list": model.display_url + "\r\n"
+                                        "text/uri-list": (folderDrag ? dragUrl : model.display_url) + "\r\n"
                                     })
                                     Drag.onDragStarted: {
                                         root.externalDragActive = true
                                     }
                                     Drag.onDragFinished: function(dropAction) {
+                                        if (dragToken.length > 0) {
+                                            root.runHelper(
+                                                "--cleanup-drag-export " + root.shQuote(dragToken),
+                                                function() {}
+                                            )
+                                        }
+                                        dragToken = ""
+                                        dragUrl = ""
+                                        dragReady = false
+                                        preparingZip = false
                                         root.externalDragActive = false
                                     }
 
@@ -1266,8 +1345,15 @@ PlasmoidItem {
                                         cursorShape: active
                                             ? Qt.ClosedHandCursor
                                             : Qt.OpenHandCursor
+                                        onActiveChanged: {
+                                            if (active && fileDragHandle.folderDrag) {
+                                                fileDragHandle.prepareFolderArchive()
+                                            } else if (!active && fileDragHandle.preparingZip) {
+                                                fileDragHandle.zipDragCancelled = true
+                                                root.externalDragActive = false
+                                            }
+                                        }
                                     }
-                                }
 
                                 Kirigami.Icon {
                                     visible: model.display_favorite
@@ -1438,7 +1524,10 @@ PlasmoidItem {
                     && listPoint.y <= listView.height
                 const isInternalPinnedDrag = drag.source
                     && Boolean(drag.source.pinnedDragPath)
+                const isTemporaryFolderZip = drag.source
+                    && Boolean(drag.source.temporaryFolderZip)
                 drag.accepted = overList
+                    && !isTemporaryFolderZip
                     && (drag.hasUrls || isInternalPinnedDrag)
                 if (drag.accepted) {
                     drag.accept(Qt.CopyAction)
