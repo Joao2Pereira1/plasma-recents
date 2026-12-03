@@ -15,6 +15,7 @@ Development continues on the next release.
 * Independent persistent storage for pinned files and configurable visibility for the Pinned tab.
 * Drag recent files from the Files tab to compatible applications using local file URLs.
 * Keep the plasmoid popup open during outgoing file drags and label the drag handle clearly.
+* Drag recent folders as temporary ZIP archives, excluding hidden content, common generated/dependency directories, and symbolic links.
 
 ## [0.5.0-beta] - 2026-08-25
 

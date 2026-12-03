@@ -71,7 +71,7 @@ Keep a curated list of local files in its own tab, independent of recent history
 
 🖱️ **Drag and Drop**
 
-Drag files from the clearly labeled **Drag** control in the Files or Pinned tab to compatible applications or the file manager. The popup stays open until the drag ends. Dropping local files into the Pinned tab adds them to the list.
+Drag files from the clearly labeled **Drag** control in the Files or Pinned tab to compatible applications or the file manager. Folder items have a **ZIP & Drag** control that prepares an archive before starting the drag. Hidden files, common generated/dependency directories, and symbolic links are excluded. Temporary archives are deleted when the drag ends, with abandoned archives cleaned up after 24 hours. The popup stays open until the drag ends. Dropping local files into the Pinned tab adds them to the list.
 
 📋 **Copy Path**  
 Quickly copy the full path of an item.
