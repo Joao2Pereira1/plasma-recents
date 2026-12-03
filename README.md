@@ -65,23 +65,31 @@ Quickly find items within each recent-items tab.
 📂 **Open With**  
 Open an item with the default system handler or choose another application from the "Open With" menu.
 
+📌 **Pinned Files**
+
+Keep a curated list of local files in its own tab, independent of recent history and favorites. Add files with **+**, from an item's context menu, or by dropping them into the tab; drag pinned items to reorder them.
+
+🖱️ **Drag and Drop**
+
+Drag pinned files to compatible applications or the file manager. Dropping local files into the Pinned tab adds them to the list.
+
 📋 **Copy Path**  
 Quickly copy the full path of an item.
 
 🖱️ **Double-click**  
 Double-click an item to open it with the default system handler.
 
+⌨️ **Open in Terminal**
+
+Open the location of a recent file or folder in the configured or detected terminal.
+
+⚙️ **Configurable Tabs**
+
+Show or hide individual tabs in the widget settings.
+
 ## Incoming Features
 
-The following features are planned for upcoming releases of Plasma Recents. They are focused on improving usability, customization, and interaction with recent items.
-
-- **Open in Terminal** — quickly open the location of a recent file or directory in the user's default terminal. Files will open in their parent directory, while directories will open directly in that location.
-
-- **Configurable Item Limit** — allow users to control how many recent items are retrieved and displayed, making it possible to reduce clutter or access a larger history of recent items.
-
-- **Show or Hide Tabs** — allow individual sections such as VS Code, files, and directories to be enabled or disabled according to the user's preferences.
-
-- **Favorites / Pinned Items** — allow frequently used files and directories to be pinned so they remain easily accessible independently of their recent-item history.
+The following feature is planned for a future release of Plasma Recents:
 
 - **Multi-selection & Batch Actions** — support file-manager-style selection with `Ctrl + Click` and `Shift + Click`, enabling actions to be performed on multiple recent items at once, such as opening several items or copying their paths.
 

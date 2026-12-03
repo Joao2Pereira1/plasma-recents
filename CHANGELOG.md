@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Development continues on the next release.
 
+### Added
+
+* Curated Pinned tab for local files, with file selection, context-menu actions, drag-and-drop import/export, and manual ordering.
+* Independent persistent storage for pinned files and configurable visibility for the Pinned tab.
+
 ## [0.5.0-beta] - 2026-08-25
 
 ### Added
