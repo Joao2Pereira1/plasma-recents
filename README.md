@@ -67,7 +67,7 @@ Open an item with the default system handler or choose another application from 
 
 📌 **Pinned Files**
 
-Keep a curated list of local files in its own tab, independent of recent history and favorites. Add files with **+**, from an item's context menu, or by dropping them into the tab; drag pinned items to reorder them.
+Keep a curated list of local files in its own tab, independent of recent history and favorites. Add files with **Add**, from an item's context menu, or by dropping them into the tab; drag pinned items to reorder them.
 
 🖱️ **Drag and Drop**
 

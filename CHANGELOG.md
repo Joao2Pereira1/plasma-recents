@@ -17,6 +17,12 @@ Development continues on the next release.
 * Keep the plasmoid popup open during outgoing file drags and label the drag handle clearly.
 * Drag recent folders as temporary ZIP archives, excluding hidden content, common generated/dependency directories, and symbolic links.
 
+### Improved
+
+* Restore outgoing file dragging from the Files tab and make the favorite marker easier to distinguish.
+* Clarify the Pinned add action and shorten the VS Code open action label.
+* Expose the existing General settings page in the plasmoid configuration dialog.
+
 ## [0.5.0-beta] - 2026-08-25
 
 ### Added

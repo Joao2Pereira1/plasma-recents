@@ -881,8 +881,9 @@ PlasmoidItem {
         id: itemContextMenu
 
         Controls.MenuItem {
-            text: root.currentTabIndex === 0 ? "Open in Code" : "Open"
+            text: root.currentTabIndex === 0 ? "Code" : "Open"
             icon.name: root.currentTabIndex === 0 ? "vscode" : "document-open"
+            Accessible.name: root.currentTabIndex === 0 ? "Open in Code" : "Open"
             onTriggered: root.openItemPrimary(root.contextItemPath, root.contextItemExists)
         }
 
@@ -997,12 +998,11 @@ PlasmoidItem {
                     Controls.ToolTip.text: checked ? "Unpin popup" : "Pin popup open"
                 }
 
-                Controls.ToolButton {
+                Controls.Button {
                     visible: root.currentTabIndex === 4
+                    text: "Add"
                     icon.name: "list-add"
                     onClicked: pinnedFileDialog.open()
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.text: "Add file to Pinned"
                     Accessible.name: "Add file to Pinned"
                 }
 
@@ -1196,6 +1196,12 @@ PlasmoidItem {
 
                                 Rectangle {
                                     id: fileDragHandle
+                                    readonly property bool fileDrag:
+                                        (root.currentTabIndex === 1
+                                            || root.currentTabIndex === 4)
+                                        && root.normalizedKind(model.display_kind) === "file"
+                                        && model.display_exists
+                                        && model.display_url.length > 0
                                     readonly property bool folderDrag:
                                         ["folder", "project", "pasta", "projeto"].indexOf(
                                             root.normalizedKind(model.display_kind)
@@ -1262,13 +1268,9 @@ PlasmoidItem {
                                         )
                                     }
 
-                                    visible: model.display_exists
-                                        && ((root.currentTabIndex === 4
-                                            && model.display_kind === "file"
-                                            && model.display_url.length > 0)
-                                        || ((root.currentTabIndex !== 4
-                                            || model.display_kind === "file")
-                                            && folderDrag))
+                                    visible: fileDrag || (model.display_exists
+                                        && root.currentTabIndex !== 4
+                                        && folderDrag)
                                     implicitWidth: dragLabel.implicitWidth
                                         + dragIcon.implicitWidth
                                         + Kirigami.Units.largeSpacing * 2
@@ -1369,7 +1371,8 @@ PlasmoidItem {
                                     source: "starred-symbolic"
                                     implicitWidth: Kirigami.Units.iconSizes.small
                                     implicitHeight: Kirigami.Units.iconSizes.small
-                                    color: Kirigami.Theme.neutralTextColor
+                                    color: "#d49a00"
+                                    Accessible.name: "Favorite"
                                 }
 
                                 PlasmaComponents.Label {
@@ -1454,8 +1457,9 @@ PlasmoidItem {
                                 spacing: Kirigami.Units.smallSpacing
 
                                 Controls.Button {
-                                    text: root.currentTabIndex === 0 ? "Open in Code" : "Open"
+                                    text: root.currentTabIndex === 0 ? "Code" : "Open"
                                     icon.name: root.currentTabIndex === 0 ? "vscode" : "document-open"
+                                    Accessible.name: root.currentTabIndex === 0 ? "Open in Code" : "Open"
                                     display: fullRoot.isCompactActions
                                         ? Controls.AbstractButton.IconOnly
                                         : Controls.AbstractButton.TextBesideIcon
