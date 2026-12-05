@@ -118,7 +118,12 @@ def toggle_favorite(path: str) -> dict[str, Any]:
 
 
 def load_pinned_files() -> list[str]:
-    """Load pinned file paths, preserving their order and missing entries."""
+    """Load pinned paths, preserving their order and missing entries."""
+    return [entry["path"] for entry in _load_pinned_items()]
+
+
+def _load_pinned_items() -> list[dict[str, str]]:
+    """Load pinned paths from both legacy string lists and typed entries."""
     path = pinned_files_path()
     if not path.exists() or path.stat().st_size == 0:
         return []
@@ -134,20 +139,30 @@ def load_pinned_files() -> list[str]:
         log.warning(f"Invalid pinned files structure in '{path}'.")
         return []
 
-    pinned: list[str] = []
+    pinned: list[dict[str, str]] = []
     seen: set[str] = set()
     for entry in data:
-        if not isinstance(entry, str) or not entry.strip():
+        if isinstance(entry, dict):
+            raw_path = entry.get("path")
+            raw_kind = entry.get("kind")
+        else:
+            raw_path = entry
+            raw_kind = None
+        if not isinstance(raw_path, str) or not raw_path.strip():
             continue
-        normalized = _normalize_path(entry)
+        normalized = _normalize_path(raw_path)
         if normalized not in seen:
-            pinned.append(normalized)
+            target = Path(normalized)
+            kind = raw_kind if raw_kind in ("file", "folder") else (
+                "folder" if target.is_dir() else "file"
+            )
+            pinned.append({"path": normalized, "kind": kind})
             seen.add(normalized)
     return pinned
 
 
 def save_pinned_files(paths: list[str]) -> bool:
-    """Persist pinned paths and report whether the write succeeded."""
+    """Persist paths using the legacy format for compatibility."""
     path = pinned_files_path()
     try:
         with open(path, "w", encoding="utf-8") as handle:
@@ -158,18 +173,32 @@ def save_pinned_files(paths: list[str]) -> bool:
     return True
 
 
+def _save_pinned_items(items: list[dict[str, str]]) -> bool:
+    """Persist typed pinned entries and report whether the write succeeded."""
+    path = pinned_files_path()
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(items, handle, indent=4, ensure_ascii=False)
+    except OSError as exc:
+        log.error(f"Failed to write pinned files '{path}': {exc}")
+        return False
+    return True
+
+
 def list_pinned_items() -> list[dict[str, Any]]:
-    """Return pinned files in persisted order, including missing files."""
+    """Return pinned files and folders in order, including missing paths."""
     items: list[dict[str, Any]] = []
-    for pinned_path in load_pinned_files():
+    for pinned_entry in _load_pinned_items():
+        pinned_path = pinned_entry["path"]
         target = Path(pinned_path)
-        exists = target.is_file()
+        kind = pinned_entry["kind"]
+        exists = target.is_file() if kind == "file" else target.is_dir()
         items.append(
             {
                 "name": target.name or pinned_path,
                 "path": pinned_path,
                 "url": target.as_uri(),
-                "kind": "file",
+                "kind": kind,
                 "exists": exists,
                 "favorite": False,
                 "timestamp": 0,
@@ -179,16 +208,17 @@ def list_pinned_items() -> list[dict[str, Any]]:
 
 
 def add_pinned_file(path: str) -> dict[str, Any]:
-    """Add an existing local file to the independent pinned-files list."""
+    """Add an existing local file or folder to the independent pinned list."""
     if not isinstance(path, str) or not path.strip():
-        return {"ok": False, "error": "No file path provided."}
+        return {"ok": False, "error": "No file or folder path provided."}
 
     normalized = _normalize_path(path)
-    if not Path(normalized).is_file():
-        return {"ok": False, "error": "Only existing files can be pinned."}
+    target = Path(normalized)
+    if not target.is_file() and not target.is_dir():
+        return {"ok": False, "error": "Only existing files or folders can be pinned."}
 
-    pinned = load_pinned_files()
-    if normalized in pinned:
+    pinned = _load_pinned_items()
+    if any(entry["path"] == normalized for entry in pinned):
         return {
             "ok": True,
             "path": normalized,
@@ -196,8 +226,8 @@ def add_pinned_file(path: str) -> dict[str, Any]:
             "pinned": list_pinned_items(),
         }
 
-    pinned.append(normalized)
-    if not save_pinned_files(pinned):
+    pinned.append({"path": normalized, "kind": "folder" if target.is_dir() else "file"})
+    if not _save_pinned_items(pinned):
         return {"ok": False, "error": "Could not save pinned files."}
     return {
         "ok": True,
@@ -213,8 +243,8 @@ def remove_pinned_file(path: str) -> dict[str, Any]:
         return {"ok": False, "error": "No file path provided."}
 
     normalized = _normalize_path(path)
-    pinned = load_pinned_files()
-    if normalized not in pinned:
+    pinned = _load_pinned_items()
+    if not any(entry["path"] == normalized for entry in pinned):
         return {
             "ok": True,
             "path": normalized,
@@ -222,8 +252,8 @@ def remove_pinned_file(path: str) -> dict[str, Any]:
             "pinned": list_pinned_items(),
         }
 
-    pinned.remove(normalized)
-    if not save_pinned_files(pinned):
+    pinned = [entry for entry in pinned if entry["path"] != normalized]
+    if not _save_pinned_items(pinned):
         return {"ok": False, "error": "Could not save pinned files."}
     return {
         "ok": True,
@@ -241,12 +271,15 @@ def reorder_pinned_files(paths: Any) -> dict[str, Any]:
         return {"ok": False, "error": "Pinned order must be a list of paths."}
 
     normalized = [_normalize_path(entry) for entry in paths]
-    current = load_pinned_files()
+    current = _load_pinned_items()
+    current_paths = [entry["path"] for entry in current]
     has_duplicates = len(set(normalized)) != len(normalized)
-    if has_duplicates or set(normalized) != set(current):
+    if has_duplicates or set(normalized) != set(current_paths):
         return {"ok": False, "error": "Pinned order does not match the list."}
 
-    if not save_pinned_files(normalized):
+    kinds = {entry["path"]: entry["kind"] for entry in current}
+    reordered = [{"path": path, "kind": kinds[path]} for path in normalized]
+    if not _save_pinned_items(reordered):
         return {"ok": False, "error": "Could not save pinned files."}
     return {
         "ok": True,
