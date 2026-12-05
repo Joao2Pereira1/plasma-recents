@@ -40,6 +40,8 @@ PlasmoidItem {
     property string userConfigPath: ""
     property int currentTabIndex: 0
     property string searchQuery: ""
+    property double lastRefreshTimestampMs: 0
+    property double refreshClockMs: Date.now()
 
     property bool pinned: false
     property bool launchingApp: false
@@ -76,6 +78,7 @@ PlasmoidItem {
 
     // Context menu target metadata
     property string contextItemPath: ""
+    property string contextItemName: ""
     property string contextItemKind: "file"
     property bool contextItemExists: true
     property bool contextItemFavorite: false
@@ -185,6 +188,25 @@ PlasmoidItem {
         return new Date(ts * 1000).toLocaleDateString()
     }
 
+    function lastRefreshLabel() {
+        if (root.lastRefreshTimestampMs <= 0) return ""
+        const seconds = Math.max(
+            0,
+            Math.floor((root.refreshClockMs - root.lastRefreshTimestampMs) / 1000)
+        )
+        if (seconds < 60) return "Updated just now"
+        if (seconds < 3600) {
+            const minutes = Math.floor(seconds / 60)
+            return "Updated " + minutes + (minutes === 1 ? " min ago" : " mins ago")
+        }
+        if (seconds < 86400) {
+            const hours = Math.floor(seconds / 3600)
+            return "Updated " + hours + (hours === 1 ? " hour ago" : " hours ago")
+        }
+        const days = Math.floor(seconds / 86400)
+        return "Updated " + days + (days === 1 ? " day ago" : " days ago")
+    }
+
     // Item type helpers
     // ------------------------------------------------------------------
 
@@ -282,6 +304,8 @@ PlasmoidItem {
             root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
             root.mostUsedItems = normalizeItemList(payload.most_used, "file")
             root.pinnedItems = normalizeItemList(payload.pinned, "file")
+            root.lastRefreshTimestampMs = Date.now()
+            root.refreshClockMs = root.lastRefreshTimestampMs
 
             ensureVisibleTabSelected()
             resetPagination()
@@ -679,7 +703,7 @@ PlasmoidItem {
         })
     }
 
-    function copyPath(path) {
+    function copyPath(path, successMessage) {
         const args = "--copy-path " + shQuote(path)
 
         runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
@@ -699,7 +723,7 @@ PlasmoidItem {
                 return
             }
 
-            statusText = "Path copied to clipboard."
+            statusText = successMessage || "Path copied to clipboard."
         })
     }
 
@@ -841,6 +865,13 @@ PlasmoidItem {
         onTriggered: root.refresh(false)
     }
 
+    Timer {
+        interval: 60000
+        repeat: true
+        running: root.lastRefreshTimestampMs > 0
+        onTriggered: root.refreshClockMs = Date.now()
+    }
+
     onExpandedChanged: {
         if (root.expanded) {
             root.refresh(false)
@@ -856,6 +887,15 @@ PlasmoidItem {
             root.pinned = false
             root.launchingApp = false
             root.expanded = false
+        }
+    }
+
+    Shortcut {
+        sequence: "F5"
+        enabled: root.expanded
+        onActivated: {
+            root.refresh(true)
+            root.loadOpenWithApps(null, null)
         }
     }
 
@@ -1006,6 +1046,12 @@ PlasmoidItem {
             icon.name: "edit-copy"
             onTriggered: root.copyPath(root.contextItemPath)
         }
+
+        Controls.MenuItem {
+            text: "Copy Name"
+            icon.name: "edit-copy"
+            onTriggered: root.copyPath(root.contextItemName, "Name copied to clipboard.")
+        }
     }
 
     // UI: compact representation (panel icon)
@@ -1083,6 +1129,17 @@ PlasmoidItem {
                     Accessible.name: "Add a file or folder to Pinned"
                 }
 
+                PlasmaComponents.Label {
+                    visible: root.lastRefreshTimestampMs > 0
+                    text: root.lastRefreshLabel()
+                    opacity: 0.75
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    Layout.maximumWidth: fullRoot.width * 0.25
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
                 Controls.Button {
                     text: "Refresh"
                     icon.name: "view-refresh"
@@ -1099,15 +1156,29 @@ PlasmoidItem {
             }
 
             // Search bar
-            Kirigami.SearchField {
-                id: searchField
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: i18n("Search for items")
+                spacing: Kirigami.Units.smallSpacing
 
-                onTextChanged: {
-                    root.searchQuery = text
-                    root.resetPagination()
-                    root.applyFilter()
+                Kirigami.SearchField {
+                    id: searchField
+                    Layout.fillWidth: true
+                    placeholderText: i18n("Search for items")
+
+                    onTextChanged: {
+                        root.searchQuery = text
+                        root.resetPagination()
+                        root.applyFilter()
+                    }
+                }
+
+                PlasmaComponents.Label {
+                    visible: root.searchQuery.length > 0
+                    text: root.totalFilteredCount + " of " + root.currentItems.length + " items"
+                    opacity: 0.75
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+                    horizontalAlignment: Text.AlignRight
+                    Layout.alignment: Qt.AlignVCenter
                 }
             }
 
@@ -1281,6 +1352,7 @@ PlasmoidItem {
                             acceptedButtons: Qt.RightButton
                             onClicked: function(mouse) {
                                 root.contextItemPath = model.display_path
+                                root.contextItemName = model.display_name
                                 root.contextItemKind = model.display_kind
                                 root.contextItemExists = model.display_exists
                                 root.contextItemFavorite = model.display_favorite
@@ -1570,12 +1642,21 @@ PlasmoidItem {
                                 Layout.fillWidth: true
 
                                 PlasmaComponents.Label {
+                                    id: itemPathLabel
                                     Layout.fillWidth: true
                                     text: model.display_path
                                     opacity: 0.5
                                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
                                     elide: Text.ElideLeft
                                     maximumLineCount: 1
+
+                                    Controls.ToolTip.visible:
+                                        pathHoverHandler.hovered && itemPathLabel.truncated
+                                    Controls.ToolTip.text: model.display_path
+
+                                    HoverHandler {
+                                        id: pathHoverHandler
+                                    }
                                 }
 
                                 PlasmaComponents.Label {
