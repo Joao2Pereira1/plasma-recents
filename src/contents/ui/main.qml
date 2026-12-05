@@ -26,6 +26,7 @@ PlasmoidItem {
     preferredRepresentation: compactRepresentation
     hideOnWindowDeactivate: !root.pinned
         && !root.launchingApp
+        && !root.selectionDialogOpen
         && !root.externalDragActive
 
     // UI state
@@ -42,7 +43,10 @@ PlasmoidItem {
 
     property bool pinned: false
     property bool launchingApp: false
+    property bool selectionDialogOpen: false
     property bool externalDragActive: false
+    property string pinnedDropTargetPath: ""
+    property bool pinnedDropAfterTarget: false
 
     property var widgetConfig: ({
         max_items: 50,
@@ -365,6 +369,7 @@ PlasmoidItem {
             statusText = app === "default"
                 ? "Opened with the default application."
                 : "Opened with " + app + "."
+            closeAfterLaunch()
         })
     }
 
@@ -391,6 +396,7 @@ PlasmoidItem {
 
             root.alertText = ""
             statusText = "Opened containing folder."
+            closeAfterLaunch()
         })
     }
 
@@ -424,6 +430,7 @@ PlasmoidItem {
 
             root.alertText = ""
             statusText = "Opened in terminal."
+            closeAfterLaunch()
         })
     }
 
@@ -483,9 +490,16 @@ PlasmoidItem {
 
             root.pinnedItems = normalizeItemList(payload.pinned, "file")
             applyFilter()
+            const pinnedEntry = (payload.pinned || []).find(function(item) {
+                return item.path === targetPath
+            })
+            const itemKind = root.normalizedKind(
+                pinnedEntry ? pinnedEntry.kind : root.contextItemKind
+            )
+            const itemLabel = itemKind === "folder" ? "Folder" : "File"
             statusText = shouldPin
-                ? (payload.added ? "File added to Pinned." : "File is already pinned.")
-                : "File removed from Pinned."
+                ? (payload.added ? itemLabel + " added to Pinned." : itemLabel + " is already pinned.")
+                : itemLabel + " removed from Pinned."
         })
     }
 
@@ -512,14 +526,14 @@ PlasmoidItem {
                     : [payload && payload.error
                         ? payload.error
                         : "Could not add dropped files to Pinned."]
-                statusText = "Some files could not be added to Pinned."
+                statusText = "Some items could not be added to Pinned."
                 showAlert(errors.join("\n"))
             } else if (payload.added_count === 0) {
-                statusText = "Dropped files are already pinned."
+                statusText = "Dropped items are already pinned."
             } else {
                 statusText = payload.added_count === 1
-                    ? "File added to Pinned."
-                    : payload.added_count + " files added to Pinned."
+                    ? "Item added to Pinned."
+                    : payload.added_count + " items added to Pinned."
             }
 
             if (payload && Array.isArray(payload.pinned)) {
@@ -529,7 +543,7 @@ PlasmoidItem {
         })
     }
 
-    function movePinnedFile(sourcePath, targetPath) {
+    function movePinnedFile(sourcePath, targetPath, placeAfter) {
         if (sourcePath === targetPath) return
 
         const orderedPaths = root.pinnedItems.map(function(item) {
@@ -540,7 +554,9 @@ PlasmoidItem {
         if (sourceIndex < 0 || targetIndex < 0) return
 
         const movedPath = orderedPaths.splice(sourceIndex, 1)[0]
-        orderedPaths.splice(targetIndex, 0, movedPath)
+        let insertionIndex = targetIndex + (placeAfter ? 1 : 0)
+        if (sourceIndex < insertionIndex) insertionIndex -= 1
+        orderedPaths.splice(insertionIndex, 0, movedPath)
         const args = "--reorder-pinned " + shQuote(JSON.stringify(orderedPaths))
         runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
             let payload = null
@@ -565,6 +581,29 @@ PlasmoidItem {
         })
     }
 
+    function shiftPinnedItem(targetPath, offset) {
+        const orderedPaths = root.pinnedItems.map(function(item) { return item.path })
+        const sourceIndex = orderedPaths.indexOf(targetPath)
+        const targetIndex = sourceIndex + offset
+        if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= orderedPaths.length) return
+        const movedPath = orderedPaths.splice(sourceIndex, 1)[0]
+        orderedPaths.splice(targetIndex, 0, movedPath)
+        const args = "--reorder-pinned " + shQuote(JSON.stringify(orderedPaths))
+        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
+            let payload = null
+            try { payload = parseJsonResponse(stdout) } catch (e) { payload = null }
+            if (exitCode !== 0 || !payload || !payload.ok) {
+                const errMsg = payload && payload.error ? payload.error : "Could not save the Pinned order."
+                statusText = errMsg
+                showAlert(errMsg)
+                return
+            }
+            root.pinnedItems = normalizeItemList(payload.pinned, "file")
+            applyFilter()
+            statusText = "Pinned order updated."
+        })
+    }
+
     function acceptDroppedUrls(urls) {
         const paths = []
         let ignoredCount = 0
@@ -577,12 +616,18 @@ PlasmoidItem {
             }
         }
         if (ignoredCount > 0) {
-            showAlert("Only local file URLs can be added to Pinned.")
+            showAlert("Only local file or folder URLs can be added to Pinned.")
         }
         if (paths.length === 0 && ignoredCount === 0) {
-            statusText = "No local files were dropped."
+            statusText = "No local items were dropped."
         }
         addPinnedFiles(paths)
+    }
+
+    function closeAfterLaunch() {
+        launchKeepOpenTimer.stop()
+        root.launchingApp = false
+        if (!root.pinned) root.expanded = false
     }
 
     function addOpenWithApp(executablePath) {
@@ -829,6 +874,34 @@ PlasmoidItem {
         }
     }
 
+    Dialogs.FolderDialog {
+        id: pinnedFolderDialog
+        title: "Add folder to Pinned"
+        onAccepted: {
+            root.setPinned(root.localPathFromUrl(selectedFolder), true)
+            root.selectionDialogOpen = false
+        }
+        onRejected: root.selectionDialogOpen = false
+    }
+
+    Controls.Menu {
+        id: addPinnedMenu
+        Controls.MenuItem {
+            text: "Add File…"
+            onTriggered: {
+                root.selectionDialogOpen = true
+                pinnedFileDialog.open()
+            }
+        }
+        Controls.MenuItem {
+            text: "Add Folder…"
+            onTriggered: {
+                root.selectionDialogOpen = true
+                pinnedFolderDialog.open()
+            }
+        }
+    }
+
     Dialogs.FileDialog {
         id: pinnedFileDialog
         title: "Add file to Pinned"
@@ -837,7 +910,9 @@ PlasmoidItem {
         onAccepted: {
             const filePath = root.localPathFromUrl(pinnedFileDialog.selectedFile)
             root.setPinned(filePath, true)
+            root.selectionDialogOpen = false
         }
+        onRejected: root.selectionDialogOpen = false
     }
 
     Component.onCompleted: {
@@ -920,6 +995,7 @@ PlasmoidItem {
         Controls.MenuItem {
             visible: root.currentTabIndex === 4
                 || root.normalizedKind(root.contextItemKind) === "file"
+                || root.normalizedKind(root.contextItemKind) === "folder"
             text: root.contextItemPinned ? "Remove from Pinned" : "Add to Pinned"
             icon.name: root.contextItemPinned ? "list-remove" : "list-add"
             onTriggered: root.setPinned(root.contextItemPath, !root.contextItemPinned)
@@ -999,11 +1075,12 @@ PlasmoidItem {
                 }
 
                 Controls.Button {
+                    id: addPinnedButton
                     visible: root.currentTabIndex === 4
                     text: "Add"
                     icon.name: "list-add"
-                    onClicked: pinnedFileDialog.open()
-                    Accessible.name: "Add file to Pinned"
+                    onClicked: addPinnedMenu.popup(addPinnedButton, 0, addPinnedButton.height)
+                    Accessible.name: "Add a file or folder to Pinned"
                 }
 
                 Controls.Button {
@@ -1105,7 +1182,9 @@ PlasmoidItem {
             PlasmaComponents.Label {
                 Layout.fillWidth: true
                 text: statusText
-                opacity: 0.6
+                opacity: 1.0
+                color: Kirigami.Theme.highlightColor
+                font.bold: true
                 font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
                 elide: Text.ElideMiddle
                 maximumLineCount: 1
@@ -1155,8 +1234,8 @@ PlasmoidItem {
                             visible: root.currentTabIndex === 4
                                 && root.totalFilteredCount === 0
                             text: root.searchQuery.length > 0
-                                ? "No pinned files match your search."
-                                : "No pinned files yet. Use + or drop files here."
+                                ? "No pinned items match your search."
+                                : "No pinned items yet. Use Add or drop items here."
                             opacity: 0.65
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
@@ -1168,6 +1247,30 @@ PlasmoidItem {
                         width: listView.width
                         implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
                         opacity: model.display_exists ? 1.0 : 0.65
+
+                        background: Item {
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Kirigami.Units.smallSpacing
+                                color: root.pinnedDropTargetPath === model.display_path
+                                    ? root.transparentColor(Kirigami.Theme.highlightColor, 0.14)
+                                    : "transparent"
+                            }
+
+                            Rectangle {
+                                visible: root.pinnedDropTargetPath === model.display_path
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: Kirigami.Units.smallSpacing
+                                anchors.rightMargin: Kirigami.Units.smallSpacing
+                                height: 3
+                                y: root.pinnedDropAfterTarget
+                                    ? parent.height - height
+                                    : 0
+                                radius: height / 2
+                                color: Kirigami.Theme.highlightColor
+                            }
+                        }
 
                         onDoubleClicked: {
                             root.openItemPrimary(model.display_path, model.display_exists)
@@ -1202,10 +1305,12 @@ PlasmoidItem {
                                         && root.normalizedKind(model.display_kind) === "file"
                                         && model.display_exists
                                         && model.display_url.length > 0
-                                    readonly property bool folderDrag:
+                                    readonly property bool isFolder:
                                         ["folder", "project", "pasta", "projeto"].indexOf(
                                             root.normalizedKind(model.display_kind)
                                         ) >= 0
+                                    readonly property bool folderDrag:
+                                        root.currentTabIndex !== 4 && isFolder
                                     property string dragUrl: ""
                                     property string dragToken: ""
                                     property bool dragReady: false
@@ -1268,9 +1373,9 @@ PlasmoidItem {
                                         )
                                     }
 
-                                    visible: fileDrag || (model.display_exists
-                                        && root.currentTabIndex !== 4
-                                        && folderDrag)
+                                    visible: fileDrag
+                                        || (model.display_exists && folderDrag)
+                                        || (root.currentTabIndex === 4 && model.display_exists)
                                     implicitWidth: dragLabel.implicitWidth
                                         + dragIcon.implicitWidth
                                         + Kirigami.Units.largeSpacing * 2
@@ -1310,7 +1415,9 @@ PlasmoidItem {
 
                                         PlasmaComponents.Label {
                                             id: dragLabel
-                                            text: fileDragHandle.folderDrag ? "ZIP & Drag" : "Drag"
+                                            text: root.currentTabIndex === 4
+                                                ? "Move"
+                                                : (fileDragHandle.folderDrag ? "ZIP & Drag" : "Drag")
                                             font.bold: true
                                             color: Kirigami.Theme.highlightColor
                                         }
@@ -1366,6 +1473,33 @@ PlasmoidItem {
                                     }
                                 }
 
+                                Controls.ToolButton {
+                                    visible: root.currentTabIndex === 4
+                                    icon.name: "go-up"
+                                    enabled: root.pinnedItems.findIndex(function(item) {
+                                        return item.path === model.display_path
+                                    }) > 0
+                                    onClicked: root.shiftPinnedItem(model.display_path, -1)
+                                    Controls.ToolTip.text: "Move up"
+                                    Controls.ToolTip.visible: hovered
+                                    Accessible.name: "Move item up"
+                                }
+
+                                Controls.ToolButton {
+                                    visible: root.currentTabIndex === 4
+                                    icon.name: "go-down"
+                                    enabled: {
+                                        const index = root.pinnedItems.findIndex(function(item) {
+                                            return item.path === model.display_path
+                                        })
+                                        return index >= 0 && index < root.pinnedItems.length - 1
+                                    }
+                                    onClicked: root.shiftPinnedItem(model.display_path, 1)
+                                    Controls.ToolTip.text: "Move down"
+                                    Controls.ToolTip.visible: hovered
+                                    Accessible.name: "Move item down"
+                                }
+
                                 Kirigami.Icon {
                                     visible: model.display_favorite
                                     source: "starred-symbolic"
@@ -1377,6 +1511,7 @@ PlasmoidItem {
 
                                 PlasmaComponents.Label {
                                     text: model.display_name
+                                    color: root.kindColor(model.display_kind)
                                     font.bold: true
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -1525,6 +1660,38 @@ PlasmoidItem {
             enabled: root.currentTabIndex === 4
             z: 1
 
+            function updateInsertionTarget(drag) {
+                const sourcePath = drag.source
+                    ? String(drag.source.pinnedDragPath || "")
+                    : ""
+                if (!sourcePath) {
+                    root.pinnedDropTargetPath = ""
+                    return
+                }
+
+                const listPoint = listView.mapFromItem(pinnedDropArea, drag.x, drag.y)
+                const contentPoint = listView.mapToItem(
+                    listView.contentItem,
+                    listPoint.x,
+                    listPoint.y
+                )
+                const targetIndex = listView.indexAt(contentPoint.x, contentPoint.y)
+                if (targetIndex < 0) {
+                    root.pinnedDropTargetPath = ""
+                    return
+                }
+
+                const targetItem = listView.model.get(targetIndex)
+                const targetDelegate = listView.itemAtIndex(targetIndex)
+                if (!targetDelegate || targetItem.display_path === sourcePath) {
+                    root.pinnedDropTargetPath = ""
+                    return
+                }
+                root.pinnedDropTargetPath = targetItem.display_path
+                root.pinnedDropAfterTarget = contentPoint.y
+                    >= targetDelegate.y + targetDelegate.height / 2
+            }
+
             function acceptPinnedDrop(drag) {
                 const listPoint = listView.mapFromItem(
                     pinnedDropArea,
@@ -1549,10 +1716,16 @@ PlasmoidItem {
 
             onEntered: function(drag) {
                 acceptPinnedDrop(drag)
+                updateInsertionTarget(drag)
             }
 
             onPositionChanged: function(drag) {
                 acceptPinnedDrop(drag)
+                updateInsertionTarget(drag)
+            }
+
+            onExited: {
+                root.pinnedDropTargetPath = ""
             }
 
             onDropped: function(drop) {
@@ -1571,6 +1744,9 @@ PlasmoidItem {
                     ? String(drop.source.pinnedDragPath || "")
                     : ""
                 if (sourcePath) {
+                    updateInsertionTarget(drop)
+                    const targetPath = root.pinnedDropTargetPath
+                    const placeAfter = root.pinnedDropAfterTarget
                     const contentPoint = listView.mapToItem(
                         listView.contentItem,
                         listPoint.x,
@@ -1584,9 +1760,11 @@ PlasmoidItem {
                         const targetItem = listView.model.get(targetIndex)
                         root.movePinnedFile(
                             sourcePath,
-                            targetItem.display_path
+                            targetPath || targetItem.display_path,
+                            placeAfter
                         )
                     }
+                    root.pinnedDropTargetPath = ""
                     drop.accept(Qt.CopyAction)
                     return
                 }
