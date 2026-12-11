@@ -52,6 +52,8 @@ Controls.ItemDelegate {
         return Kirigami.Theme.highlightColor
     }
 
+    readonly property color favoriteAccentColor: "#f5b800"
+
     implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
     opacity: itemExists ? 1.0 : 0.65
     highlighted: isSelected
@@ -63,12 +65,29 @@ Controls.ItemDelegate {
             color: itemDelegate.isDropTarget
                 ? itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.16)
                 : itemDelegate.isSelected
-                    ? itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.12)
-                    : itemDelegate.hovered
-                        ? itemDelegate.transparentColor(Kirigami.Theme.textColor, 0.05)
-                        : "transparent"
-            border.width: itemDelegate.isSelected ? 1 : 0
-            border.color: itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.45)
+                    ? itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.14)
+                    : itemDelegate.itemFavorite
+                        ? itemDelegate.transparentColor(itemDelegate.favoriteAccentColor, 0.10)
+                        : itemDelegate.hovered
+                            ? itemDelegate.transparentColor(Kirigami.Theme.textColor, 0.05)
+                            : "transparent"
+            border.width: itemDelegate.isSelected || itemDelegate.itemFavorite ? 1 : 0
+            border.color: itemDelegate.isSelected
+                ? itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.5)
+                : itemDelegate.transparentColor(itemDelegate.favoriteAccentColor, 0.45)
+        }
+
+        // High-contrast left gold accent bar for favorited items
+        Rectangle {
+            visible: itemDelegate.itemFavorite
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 3
+            anchors.bottomMargin: 3
+            width: 3
+            radius: 1.5
+            color: itemDelegate.favoriteAccentColor
         }
 
         Rectangle {
@@ -110,6 +129,15 @@ Controls.ItemDelegate {
                 implicitWidth: Kirigami.Units.iconSizes.smallMedium
                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
                 color: itemDelegate.kindColor(itemDelegate.itemKind)
+            }
+
+            PlasmaComponents.Label {
+                visible: itemDelegate.itemFavorite
+                text: "★"
+                color: itemDelegate.favoriteAccentColor
+                font.bold: true
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.1
+                Accessible.name: "Favorite"
             }
 
             PlasmaComponents.Label {
@@ -245,18 +273,39 @@ Controls.ItemDelegate {
             }
 
             Controls.ToolButton {
+                id: favoriteButton
                 visible: itemDelegate.currentTabIndex !== 4
-                icon.name: itemDelegate.itemFavorite
-                    ? "starred-symbolic"
-                    : "non-starred-symbolic"
-                icon.color: itemDelegate.itemFavorite
-                    ? "#d49a00"
-                    : Kirigami.Theme.textColor
+                implicitWidth: openWithButton.implicitWidth
+                implicitHeight: openWithButton.implicitHeight
                 Accessible.name: itemDelegate.itemFavorite
                     ? "Remove from Favorites"
                     : "Add to Favorites"
                 Controls.ToolTip.visible: hovered
                 Controls.ToolTip.text: Accessible.name
+                background: Rectangle {
+                    radius: Kirigami.Units.smallSpacing
+                    color: itemDelegate.itemFavorite
+                        ? itemDelegate.transparentColor(itemDelegate.favoriteAccentColor, 0.25)
+                        : favoriteButton.hovered
+                            ? itemDelegate.transparentColor(Kirigami.Theme.textColor, 0.10)
+                            : "transparent"
+                    border.width: itemDelegate.itemFavorite ? 1 : 0
+                    border.color: itemDelegate.transparentColor(
+                        itemDelegate.favoriteAccentColor,
+                        0.8
+                    )
+                }
+                contentItem: PlasmaComponents.Label {
+                    text: itemDelegate.itemFavorite ? "★" : "☆"
+                    color: itemDelegate.itemFavorite
+                        ? itemDelegate.favoriteAccentColor
+                        : Kirigami.Theme.textColor
+                    opacity: itemDelegate.itemFavorite ? 1.0 : 0.75
+                    font.bold: itemDelegate.itemFavorite
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
                 onClicked: itemDelegate.toggleFavorite()
             }
 
