@@ -97,3 +97,38 @@ def test_toggle_favorite_cli(
     res = json.loads(capsys.readouterr().out)
     assert res["ok"] is True
     assert res["favorite"] is True
+
+
+def test_pinned_and_drag_export_cli_end_to_end(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file_a = tmp_path / "alpha.txt"
+    dir_b = tmp_path / "beta"
+    file_a.write_text("a", encoding="utf-8")
+    dir_b.mkdir()
+    (dir_b / "inside.txt").write_text("b", encoding="utf-8")
+
+    assert main(["--add-pinned", str(file_a), "--add-pinned", str(dir_b)]) == 0
+    added = json.loads(capsys.readouterr().out)
+    assert added["ok"] is True
+    assert added["added_count"] == 2
+
+    order_json = json.dumps([str(dir_b), str(file_a)])
+    assert main(["--reorder-pinned", order_json]) == 0
+    reordered = json.loads(capsys.readouterr().out)
+    assert [p["path"] for p in reordered["pinned"]] == [str(dir_b), str(file_a)]
+
+    assert main(["--remove-pinned", str(file_a)]) == 0
+    removed = json.loads(capsys.readouterr().out)
+    assert removed["ok"] is True
+    assert len(removed["pinned"]) == 1
+
+    assert main(["--create-folder-zip", str(dir_b)]) == 0
+    zip_res = json.loads(capsys.readouterr().out)
+    assert zip_res["ok"] is True
+    assert Path(zip_res["path"]).is_file()
+
+    assert main(["--cleanup-drag-export", zip_res["token"]]) == 0
+    clean_res = json.loads(capsys.readouterr().out)
+    assert clean_res["ok"] is True
+    assert not Path(zip_res["path"]).exists()

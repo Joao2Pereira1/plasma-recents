@@ -155,3 +155,22 @@ def test_mime_filtering_and_directory_compatibility(
     assert [a["name"] for a in list_apps_for_path(str(video))] == ["VLC"]
     assert [a["name"] for a in list_apps_for_path(str(md))] == ["Kate"]
     assert [a["name"] for a in list_apps_for_path(str(folder))] == ["Dolphin"]
+
+
+def test_open_path_rejects_relative_and_option_paths(
+    isolated_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launched: list[list[str]] = []
+    monkeypatch.setattr(
+        "open_with_app.subprocess.Popen",
+        lambda cmd, **_kw: launched.append(cmd),
+    )
+
+    assert open_path("relative/file.txt", "default")["ok"] is False
+    assert open_path("-rf", "default")["ok"] is False
+
+    tricky = tmp_path / "note 'quoted' $(id) café.txt"
+    tricky.write_text("ok", encoding="utf-8")
+    res = open_path(str(tricky), "default")
+    assert res["ok"] is True
+    assert launched[-1][-1] == str(tricky)
