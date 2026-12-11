@@ -132,3 +132,39 @@ def test_pinned_and_drag_export_cli_end_to_end(
     clean_res = json.loads(capsys.readouterr().out)
     assert clean_res["ok"] is True
     assert not Path(zip_res["path"]).exists()
+
+
+def test_copy_content_and_folder_files_cli(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    copied: list[str] = []
+
+    def fake_copy_text(text: str, _label: str) -> None:
+        copied.append(text)
+        return None
+
+    monkeypatch.setattr(
+        "utils.copy_path._copy_text_to_clipboard", fake_copy_text
+    )
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    f1 = folder / "a.txt"
+    f2 = folder / "b.txt"
+    f1.write_text("line one\nline two", encoding="utf-8")
+    f2.write_text("second", encoding="utf-8")
+
+    assert main(["--copy-content", str(f1)]) == 0
+    content_res = json.loads(capsys.readouterr().out)
+    assert content_res["ok"] is True
+    assert copied[-1] == "line one\nline two"
+
+    assert main(["--copy-folder-files", str(folder)]) == 0
+    list_res = json.loads(capsys.readouterr().out)
+    assert list_res["ok"] is True
+    assert list_res["count"] == 2
+    assert list_res["text"] == "a.txt b.txt"
+    assert copied[-1] == "a.txt b.txt"
