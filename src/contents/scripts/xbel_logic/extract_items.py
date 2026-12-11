@@ -10,13 +10,13 @@ from urllib.parse import unquote, urlparse
 
 from logger import log
 from utils.blacklist import is_path_blacklisted
+from utils.storage import xdg_data_home
 
 MIME_TAG = "{http://www.freedesktop.org/standards/shared-mime-info}mime-type"
 
 
 def _resolve_xbel_path() -> str:
-    data_home = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
-    return os.path.join(os.path.expanduser(data_home), "recently-used.xbel")
+    return str(xdg_data_home() / "recently-used.xbel")
 
 
 def _parse_bookmark_timestamp(bookmark: ET.Element) -> int:

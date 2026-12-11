@@ -10,7 +10,6 @@ chosen application:
 - Validating target existence and spawning a detached process
 """
 
-import json
 import mimetypes
 import os
 import shlex
@@ -23,6 +22,12 @@ from config_loader import load_config
 from history import record_app_usage, sort_apps_by_usage
 from logger import log
 from terminal import is_terminal_app, open_terminal
+from utils.storage import (
+    read_json_file,
+    validate_safe_target_path,
+    widget_config_dir,
+    write_json_atomic,
+)
 from vscode_logic.vscode_registry import VSCODE_REGISTRY, get_vscode_commands
 
 GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
@@ -123,16 +128,9 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
 }
 
 
-def _xdg_config_home() -> Path:
-    raw = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(raw).expanduser()
-
-
 # Return the path to the widget's apps.json file, creating its parent dir.
 def apps_config_path() -> Path:
-    config_dir = _xdg_config_home() / "recents-tracker-widget"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    return config_dir / "apps.json"
+    return widget_config_dir() / "apps.json"
 
 
 # Return the default list of applications for apps.json.
@@ -171,30 +169,15 @@ def ensure_apps_config() -> Path:
     return path
 
 
-# Write the given application list to apps.json under the "apps" key.
+# Write the given application list atomically to apps.json under "apps".
 def write_open_with_apps(apps: list[dict[str, Any]]) -> None:
-    config_path = apps_config_path()
-    try:
-        payload = {"apps": apps}
-        with open(config_path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=4, ensure_ascii=False)
-    except OSError as exc:
-        log.error(f"Failed to write apps configuration '{config_path}': {exc}")
+    write_json_atomic(apps_config_path(), {"apps": apps})
 
 
 def read_open_with_apps() -> list[dict[str, Any]]:
     """Read registered applications from apps.json without deleting it."""
-    config_path = apps_config_path()
-    if not config_path.exists() or config_path.stat().st_size == 0:
-        return []
-
-    try:
-        with open(config_path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (json.JSONDecodeError, OSError) as exc:
-        log.error(
-            f"Failed to read apps configuration '{config_path}': {exc}"
-        )
+    data, ok = read_json_file(apps_config_path())
+    if not ok:
         return []
 
     if isinstance(data, dict) and isinstance(data.get("apps"), list):
@@ -376,12 +359,12 @@ def _is_vscode_command(app: str, command: list[str]) -> bool:
 
 def open_path(path: str, app: str) -> dict[str, Any]:
     """Validate target existence and launch it with the requested app."""
-    if not isinstance(path, str) or not path.strip():
-        msg = "No path provided."
+    target_path, validation_error = validate_safe_target_path(path)
+    if validation_error or target_path is None:
+        msg = validation_error or "No path provided."
         log.warning(msg)
         return {"ok": False, "error": msg}
 
-    target_path = Path(path).expanduser()
     if not target_path.exists():
         msg = f"Item no longer exists: {target_path}"
         log.warning(msg)
@@ -434,10 +417,10 @@ def open_path(path: str, app: str) -> dict[str, Any]:
 
 def open_containing_folder(path: str) -> dict[str, Any]:
     """Open the target folder, or the parent folder when given a file."""
-    if not isinstance(path, str) or not path.strip():
-        return {"ok": False, "error": "No path provided."}
+    target_path, validation_error = validate_safe_target_path(path)
+    if validation_error or target_path is None:
+        return {"ok": False, "error": validation_error or "No path provided."}
 
-    target_path = Path(path).expanduser()
     if not target_path.exists():
         msg = f"Item no longer exists: {target_path}"
         log.warning(msg)

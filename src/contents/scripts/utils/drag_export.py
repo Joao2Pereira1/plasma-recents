@@ -11,6 +11,7 @@ import zipfile
 from typing import Any
 
 from logger import log
+from utils.storage import widget_cache_dir
 
 EXPORT_MAX_AGE_SECONDS = 24 * 60 * 60
 EXCLUDED_DIRECTORIES = {
@@ -41,8 +42,7 @@ EXCLUDED_DIRECTORIES = {
 
 def export_directory() -> Path:
     """Return the private XDG cache directory for drag-export archives."""
-    raw = os.environ.get("XDG_CACHE_HOME") or "~/.cache"
-    path = Path(raw).expanduser() / "recents-tracker-widget" / "drag-exports"
+    path = widget_cache_dir() / "drag-exports"
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         path.chmod(0o700)
@@ -94,7 +94,10 @@ def create_folder_zip(folder_path: str) -> dict[str, Any]:
 
     lexical_source = Path(folder_path).expanduser()
     if lexical_source.is_symlink():
-        return {"ok": False, "error": "Symbolic-link folders cannot be exported."}
+        return {
+            "ok": False,
+            "error": "Symbolic-link folders cannot be exported.",
+        }
 
     try:
         source = lexical_source.resolve(strict=True)
@@ -104,7 +107,10 @@ def create_folder_zip(folder_path: str) -> dict[str, Any]:
     if not source.is_dir():
         return {"ok": False, "error": "The selected path is not a folder."}
     if not source.name:
-        return {"ok": False, "error": "The selected folder has no usable name."}
+        return {
+            "ok": False,
+            "error": "The selected folder has no usable name.",
+        }
 
     export_dir = export_directory()
     cleanup_stale_exports(export_dir)

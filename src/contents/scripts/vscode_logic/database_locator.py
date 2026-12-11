@@ -16,34 +16,23 @@ from pathlib import Path
 from typing import Any
 
 from logger import log
+from utils.storage import (
+    read_json_file,
+    widget_cache_dir,
+    write_json_atomic,
+    xdg_cache_home,
+    xdg_config_home,
+    xdg_data_home,
+)
 from vscode_logic.vscode_registry import get_vscode_variants
 
 CODE_VARIANTS: list[dict[str, Any]] = get_vscode_variants()
 CACHE_TTL_SECONDS = 3600
 
 
-# Return the user's XDG config base directory.
-def xdg_config_home() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser()
-
-
-# Return the user's XDG data base directory.
-def xdg_data_home() -> Path:
-    return Path(
-        os.environ.get("XDG_DATA_HOME") or "~/.local/share"
-    ).expanduser()
-
-
-# Return the user's XDG cache base directory.
-def xdg_cache_home() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser()
-
-
 # Return the cache file path for discovered VS Code databases.
 def cache_file_path() -> Path:
-    cache_dir = xdg_cache_home() / "recents-tracker-widget"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    return cache_dir / "vscode_installs_cache.json"
+    return widget_cache_dir() / "vscode_installs_cache.json"
 
 
 def _dedupe_paths(paths: list[Path]) -> list[Path]:
@@ -132,16 +121,8 @@ def _load_cached_dbs(
     now: float | None = None,
 ) -> list[tuple[str, Path]] | None:
     cache_path = cache_file_path()
-    if not cache_path.is_file():
-        return None
-
-    try:
-        data = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        log.warning(f"Failed to read VS Code DB cache '{cache_path}': {exc}")
-        return None
-
-    if not isinstance(data, dict):
+    data, ok = read_json_file(cache_path)
+    if not ok or not isinstance(data, dict):
         return None
 
     timestamp = data.get("timestamp")
@@ -169,20 +150,13 @@ def _load_cached_dbs(
 
 
 def _save_cached_dbs(found: list[tuple[str, Path]]) -> None:
-    cache_path = cache_file_path()
     payload = {
         "timestamp": int(time.time()),
         "databases": [
             {"label": label, "path": str(path)} for label, path in found
         ],
     }
-    try:
-        cache_path.write_text(
-            json.dumps(payload, indent=4, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except OSError as exc:
-        log.warning(f"Failed to write VS Code DB cache '{cache_path}': {exc}")
+    write_json_atomic(cache_file_path(), payload)
 
 
 def _scan_filesystem_dbs() -> list[tuple[str, Path]]:

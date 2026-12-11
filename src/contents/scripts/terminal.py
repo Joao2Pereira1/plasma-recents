@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from logger import log
+from utils.storage import validate_safe_target_path, xdg_config_home
 
 TERMINAL_EDITORS = {
     "vim",
@@ -36,13 +37,8 @@ KNOWN_TERMINALS = (
 )
 
 
-def _xdg_config_home() -> Path:
-    raw = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(raw).expanduser()
-
-
 def _kde_configured_terminal() -> str | None:
-    kdeglobals = _xdg_config_home() / "kdeglobals"
+    kdeglobals = xdg_config_home() / "kdeglobals"
     if not kdeglobals.is_file():
         return None
     try:
@@ -138,10 +134,10 @@ def open_terminal(
     configured_terminal: str | None = None,
 ) -> dict[str, Any]:
     """Open a terminal in target_path (or its parent dir if a file)."""
-    if not isinstance(target_path, str) or not target_path.strip():
-        return {"ok": False, "error": "No path provided."}
+    expanded, validation_error = validate_safe_target_path(target_path)
+    if validation_error or expanded is None:
+        return {"ok": False, "error": validation_error or "No path provided."}
 
-    expanded = Path(target_path).expanduser()
     if not expanded.exists():
         msg = f"Item no longer exists: {expanded}"
         log.warning(msg)

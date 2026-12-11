@@ -2,12 +2,15 @@
 
 """Persistent widget configuration loader and validator (config.json)."""
 
-import json
-import os
 from pathlib import Path
 from typing import Any
 
 from logger import log
+from utils.storage import (
+    read_json_file,
+    widget_config_dir,
+    write_json_atomic,
+)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "max_items": 50,
@@ -25,16 +28,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
-def _xdg_config_home() -> Path:
-    raw = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(raw).expanduser()
-
-
 # Return the Path to config.json, creating its parent directory if needed.
 def config_path() -> Path:
-    config_dir = _xdg_config_home() / "recents-tracker-widget"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    return config_dir / "config.json"
+    return widget_config_dir() / "config.json"
 
 
 def _is_positive_int(value: Any) -> bool:
@@ -91,14 +87,8 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
 def load_config() -> dict[str, Any]:
     """Load config.json from disk, falling back safely to defaults."""
     path = config_path()
-    if not path.exists() or path.stat().st_size == 0:
-        return validate_config({})
-
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            user_config = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
-        log.warning(f"Failed to load config.json '{path}': {exc}")
+    user_config, ok = read_json_file(path)
+    if not ok:
         return validate_config({})
 
     if not isinstance(user_config, dict):
@@ -117,12 +107,8 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
     validated = validate_config(merged)
     path = config_path()
 
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(validated, handle, indent=4, ensure_ascii=False)
-    except OSError as exc:
-        log.error(f"Failed to save config.json '{path}': {exc}")
-        raise
+    if not write_json_atomic(path, validated):
+        raise OSError(f"Could not save config.json at '{path}'")
 
     return validated
 
