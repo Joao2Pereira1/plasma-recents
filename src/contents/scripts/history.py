@@ -2,7 +2,6 @@
 
 """Widget-owned persistent history: favorites, app usage, and frecency."""
 
-import json
 import math
 import os
 from pathlib import Path
@@ -10,28 +9,20 @@ import time
 from typing import Any
 
 from logger import log
+from utils.storage import (
+    normalize_local_path,
+    read_json_file,
+    widget_config_dir,
+    write_json_atomic,
+)
 
 MAX_ACCESS_TIMESTAMPS = 50
 DEFAULT_HALF_LIFE_DAYS = 7.0
 
 
-def _xdg_config_home() -> Path:
-    raw = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(raw).expanduser()
-
-
 # Return the path to history.json, creating its parent directory if needed.
 def history_path() -> Path:
-    config_dir = _xdg_config_home() / "recents-tracker-widget"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    return config_dir / "history.json"
-
-
-def pinned_files_path() -> Path:
-    """Return the path to the widget-owned pinned-files list."""
-    config_dir = _xdg_config_home() / "recents-tracker-widget"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    return config_dir / "pinned.json"
+    return widget_config_dir() / "history.json"
 
 
 def _empty_history() -> dict[str, Any]:
@@ -42,24 +33,11 @@ def _empty_history() -> dict[str, Any]:
     }
 
 
-def _normalize_path(path: str) -> str:
-    try:
-        return str(Path(path).expanduser().resolve(strict=False))
-    except (OSError, RuntimeError):
-        return os.path.abspath(os.path.normpath(os.path.expanduser(path)))
-
-
 def load_history() -> dict[str, Any]:
     """Load history.json safely without deleting corrupted files."""
     path = history_path()
-    if not path.exists() or path.stat().st_size == 0:
-        return _empty_history()
-
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
-        log.warning(f"Failed to load history.json '{path}': {exc}")
+    data, ok = read_json_file(path)
+    if not ok:
         return _empty_history()
 
     if not isinstance(data, dict):
@@ -81,14 +59,9 @@ def load_history() -> dict[str, Any]:
     }
 
 
+# Persist history dictionary atomically to history.json.
 def save_history(history: dict[str, Any]) -> None:
-    """Persist history dictionary to history.json."""
-    path = history_path()
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(history, handle, indent=4, ensure_ascii=False)
-    except OSError as exc:
-        log.error(f"Failed to write history.json '{path}': {exc}")
+    write_json_atomic(history_path(), history)
 
 
 def toggle_favorite(path: str) -> dict[str, Any]:
@@ -96,7 +69,7 @@ def toggle_favorite(path: str) -> dict[str, Any]:
     if not isinstance(path, str) or not path.strip():
         return {"ok": False, "error": "No path provided."}
 
-    normalized = _normalize_path(path)
+    normalized = normalize_local_path(path)
     history = load_history()
     favorites = list(history["favorites"])
 
@@ -117,177 +90,6 @@ def toggle_favorite(path: str) -> dict[str, Any]:
     }
 
 
-def load_pinned_files() -> list[str]:
-    """Load pinned paths, preserving their order and missing entries."""
-    return [entry["path"] for entry in _load_pinned_items()]
-
-
-def _load_pinned_items() -> list[dict[str, str]]:
-    """Load pinned paths from both legacy string lists and typed entries."""
-    path = pinned_files_path()
-    if not path.exists() or path.stat().st_size == 0:
-        return []
-
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
-        log.warning(f"Failed to load pinned files '{path}': {exc}")
-        return []
-
-    if not isinstance(data, list):
-        log.warning(f"Invalid pinned files structure in '{path}'.")
-        return []
-
-    pinned: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for entry in data:
-        if isinstance(entry, dict):
-            raw_path = entry.get("path")
-            raw_kind = entry.get("kind")
-        else:
-            raw_path = entry
-            raw_kind = None
-        if not isinstance(raw_path, str) or not raw_path.strip():
-            continue
-        normalized = _normalize_path(raw_path)
-        if normalized not in seen:
-            target = Path(normalized)
-            kind = raw_kind if raw_kind in ("file", "folder") else (
-                "folder" if target.is_dir() else "file"
-            )
-            pinned.append({"path": normalized, "kind": kind})
-            seen.add(normalized)
-    return pinned
-
-
-def save_pinned_files(paths: list[str]) -> bool:
-    """Persist paths using the legacy format for compatibility."""
-    path = pinned_files_path()
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(paths, handle, indent=4, ensure_ascii=False)
-    except OSError as exc:
-        log.error(f"Failed to write pinned files '{path}': {exc}")
-        return False
-    return True
-
-
-def _save_pinned_items(items: list[dict[str, str]]) -> bool:
-    """Persist typed pinned entries and report whether the write succeeded."""
-    path = pinned_files_path()
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(items, handle, indent=4, ensure_ascii=False)
-    except OSError as exc:
-        log.error(f"Failed to write pinned files '{path}': {exc}")
-        return False
-    return True
-
-
-def list_pinned_items() -> list[dict[str, Any]]:
-    """Return pinned files and folders in order, including missing paths."""
-    items: list[dict[str, Any]] = []
-    for pinned_entry in _load_pinned_items():
-        pinned_path = pinned_entry["path"]
-        target = Path(pinned_path)
-        kind = pinned_entry["kind"]
-        exists = target.is_file() if kind == "file" else target.is_dir()
-        items.append(
-            {
-                "name": target.name or pinned_path,
-                "path": pinned_path,
-                "url": target.as_uri(),
-                "kind": kind,
-                "exists": exists,
-                "favorite": False,
-                "timestamp": 0,
-            }
-        )
-    return items
-
-
-def add_pinned_file(path: str) -> dict[str, Any]:
-    """Add an existing local file or folder to the independent pinned list."""
-    if not isinstance(path, str) or not path.strip():
-        return {"ok": False, "error": "No file or folder path provided."}
-
-    normalized = _normalize_path(path)
-    target = Path(normalized)
-    if not target.is_file() and not target.is_dir():
-        return {"ok": False, "error": "Only existing files or folders can be pinned."}
-
-    pinned = _load_pinned_items()
-    if any(entry["path"] == normalized for entry in pinned):
-        return {
-            "ok": True,
-            "path": normalized,
-            "added": False,
-            "pinned": list_pinned_items(),
-        }
-
-    pinned.append({"path": normalized, "kind": "folder" if target.is_dir() else "file"})
-    if not _save_pinned_items(pinned):
-        return {"ok": False, "error": "Could not save pinned files."}
-    return {
-        "ok": True,
-        "path": normalized,
-        "added": True,
-        "pinned": list_pinned_items(),
-    }
-
-
-def remove_pinned_file(path: str) -> dict[str, Any]:
-    """Remove a pinned path, even if its file no longer exists."""
-    if not isinstance(path, str) or not path.strip():
-        return {"ok": False, "error": "No file path provided."}
-
-    normalized = _normalize_path(path)
-    pinned = _load_pinned_items()
-    if not any(entry["path"] == normalized for entry in pinned):
-        return {
-            "ok": True,
-            "path": normalized,
-            "removed": False,
-            "pinned": list_pinned_items(),
-        }
-
-    pinned = [entry for entry in pinned if entry["path"] != normalized]
-    if not _save_pinned_items(pinned):
-        return {"ok": False, "error": "Could not save pinned files."}
-    return {
-        "ok": True,
-        "path": normalized,
-        "removed": True,
-        "pinned": list_pinned_items(),
-    }
-
-
-def reorder_pinned_files(paths: Any) -> dict[str, Any]:
-    """Persist a complete, duplicate-free ordering of pinned file paths."""
-    if not isinstance(paths, list) or not all(
-        isinstance(entry, str) and entry.strip() for entry in paths
-    ):
-        return {"ok": False, "error": "Pinned order must be a list of paths."}
-
-    normalized = [_normalize_path(entry) for entry in paths]
-    current = _load_pinned_items()
-    current_paths = [entry["path"] for entry in current]
-    has_duplicates = len(set(normalized)) != len(normalized)
-    if has_duplicates or set(normalized) != set(current_paths):
-        return {"ok": False, "error": "Pinned order does not match the list."}
-
-    kinds = {entry["path"]: entry["kind"] for entry in current}
-    reordered = [{"path": path, "kind": kinds[path]} for path in normalized]
-    if not _save_pinned_items(reordered):
-        return {"ok": False, "error": "Could not save pinned files."}
-    return {
-        "ok": True,
-        "paths": normalized,
-        "pinned": list_pinned_items(),
-    }
-
-
 def item_type_key(path: str) -> str:
     """Return the usage bucket key ('directory' or lowercase extension)."""
     target = Path(path).expanduser()
@@ -302,7 +104,7 @@ def record_app_usage(path: str, app_identifier: str) -> None:
     if not path or not app_identifier:
         return
 
-    normalized = _normalize_path(path)
+    normalized = normalize_local_path(path)
     type_key = item_type_key(normalized)
     app_key = app_identifier.strip().lower()
     if not app_key:
@@ -371,7 +173,7 @@ def apply_favorites(
 
     for item in items:
         item_copy = dict(item)
-        item_path = _normalize_path(str(item_copy.get("path", "")))
+        item_path = normalize_local_path(str(item_copy.get("path", "")))
         present_paths.add(item_path)
         is_fav = item_path in fav_set
         item_copy["favorite"] = is_fav
@@ -445,7 +247,7 @@ def build_most_used_items(
         ("folder", recent_dirs),
     ):
         for item in source_list:
-            norm_path = _normalize_path(str(item.get("path", "")))
+            norm_path = normalize_local_path(str(item.get("path", "")))
             if not norm_path:
                 continue
             timestamps: list[int] = []
