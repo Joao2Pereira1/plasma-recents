@@ -42,6 +42,7 @@ Fora de âmbito: guardar ou editar o conteúdo dos ficheiros, fixar pastas na ab
 | RF-55 | Permitir arrastar um ficheiro das abas Files e Pinned para uma aplicação compatível ou para o gestor de ficheiros. | Alta  | ✅     | A caixa **Drag** está disponível em ambas as abas e exporta `text/uri-list`;                                                                 |
 | RF-56 | Mostrar um estado vazio útil quando ainda não existem ficheiros fixados.                                           | Baixa | ✅     | A aba indica que se pode usar **Add** ou arrastar ficheiros para a lista.                                                                    |
 | RF-57 | Mostrar mensagens de sucesso ou erro ao adicionar, remover ou reordenar ficheiros.                                 | Média | ✅     | Usa `statusText` e `alertBanner` para feedback das operações.                                                                                |
+| RF-95 | Bloquear a reordenação na aba Pinned (setas e arrasto interno) enquanto a pesquisa estiver preenchida e apresentar um aviso claro ao utilizador. | Média | ✅     | Evita reordenações indesejadas sobre listas filtradas; exibe aviso em `alertBanner` e `statusText` e limpa-o ao esvaziar a pesquisa.          |
 
 ### 2.2 Configuração E Integração
 
