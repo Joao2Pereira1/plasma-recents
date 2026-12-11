@@ -35,6 +35,7 @@ Controls.ItemDelegate {
     signal copyPath()
     signal toggleFavorite()
     signal shiftPinned(int offset)
+    signal pinnedReorderBlocked()
     signal openContextMenu(real xPos, real yPos)
     signal externalDragChanged(bool active)
     signal statusMessage(string message)
@@ -471,8 +472,15 @@ Controls.ItemDelegate {
             Controls.ToolButton {
                 visible: itemDelegate.currentTabIndex === 4
                 icon.name: "go-up"
-                enabled: !itemDelegate.searchActive && itemDelegate.itemIndex > 0
-                onClicked: itemDelegate.shiftPinned(-1)
+                enabled: itemDelegate.searchActive || itemDelegate.itemIndex > 0
+                opacity: itemDelegate.searchActive ? 0.5 : 1.0
+                onClicked: {
+                    if (itemDelegate.searchActive) {
+                        itemDelegate.pinnedReorderBlocked()
+                        return
+                    }
+                    itemDelegate.shiftPinned(-1)
+                }
                 Controls.ToolTip.text: itemDelegate.searchActive
                     ? "Clear search to reorder"
                     : "Move up"
@@ -483,9 +491,16 @@ Controls.ItemDelegate {
             Controls.ToolButton {
                 visible: itemDelegate.currentTabIndex === 4
                 icon.name: "go-down"
-                enabled: !itemDelegate.searchActive
-                    && itemDelegate.itemIndex < itemDelegate.pinnedCount - 1
-                onClicked: itemDelegate.shiftPinned(1)
+                enabled: itemDelegate.searchActive
+                    || itemDelegate.itemIndex < itemDelegate.pinnedCount - 1
+                opacity: itemDelegate.searchActive ? 0.5 : 1.0
+                onClicked: {
+                    if (itemDelegate.searchActive) {
+                        itemDelegate.pinnedReorderBlocked()
+                        return
+                    }
+                    itemDelegate.shiftPinned(1)
+                }
                 Controls.ToolTip.text: itemDelegate.searchActive
                     ? "Clear search to reorder"
                     : "Move down"

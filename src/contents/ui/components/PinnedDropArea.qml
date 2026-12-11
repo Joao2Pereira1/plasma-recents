@@ -5,10 +5,12 @@ DropArea {
     id: dropArea
 
     property var targetListView: null
+    property bool searchActive: false
     property string dropTargetPath: ""
     property bool dropAfterTarget: false
 
     signal movePinnedRequested(string sourcePath, string targetPath, bool placeAfter)
+    signal reorderBlocked()
     signal droppedUrlsReceived(var urls)
 
     function _listPointFor(drag) {
@@ -31,7 +33,7 @@ DropArea {
         const sourcePath = drag.source
             ? String(drag.source.pinnedDragPath || "")
             : ""
-        if (!sourcePath || !targetListView) {
+        if (!sourcePath || !targetListView || dropArea.searchActive) {
             dropTargetPath = ""
             return
         }
@@ -94,6 +96,12 @@ DropArea {
             ? String(drop.source.pinnedDragPath || "")
             : ""
         if (sourcePath) {
+            if (dropArea.searchActive) {
+                dropTargetPath = ""
+                drop.accept(Qt.CopyAction)
+                dropArea.reorderBlocked()
+                return
+            }
             updateInsertionTarget(drop)
             const targetPath = dropTargetPath
             const placeAfter = dropAfterTarget

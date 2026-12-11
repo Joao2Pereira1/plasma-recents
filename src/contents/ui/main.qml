@@ -27,6 +27,8 @@ PlasmoidItem {
     property string statusText: "Ready"
     property bool statusHighlighted: false
     property string alertText: ""
+    readonly property string pinnedReorderBlockedMessage:
+        "Clear the search field before reordering Pinned items."
     property bool isLoading: false
 
     property string userConfigPath: ""
@@ -109,6 +111,17 @@ PlasmoidItem {
         root.alertText = String(message || "")
     }
 
+    function notifyPinnedReorderBlocked() {
+        setStatus(root.pinnedReorderBlockedMessage, true)
+        showAlert(root.pinnedReorderBlockedMessage)
+    }
+
+    function clearReorderBlockedAlertIfActive() {
+        if (root.alertText === root.pinnedReorderBlockedMessage) {
+            root.alertText = ""
+        }
+    }
+
     function holdPopupDuringLaunch() {
         root.launchingApp = true
         launchKeepOpenTimer.restart()
@@ -162,6 +175,7 @@ PlasmoidItem {
     function handleEscapeAction() {
         if (root.searchQuery.length > 0) {
             root.searchQuery = ""
+            root.clearReorderBlockedAlertIfActive()
             root.resetPagination()
             root.applyFilter()
             return
@@ -471,6 +485,10 @@ PlasmoidItem {
     }
 
     function movePinnedItem(sourcePath, targetPath, placeAfter) {
+        if (root.searchQuery.length > 0) {
+            notifyPinnedReorderBlocked()
+            return
+        }
         if (sourcePath === targetPath) return
         const ordered = root.pinnedItems.map(function(item) { return item.path })
         const sourceIdx = ordered.indexOf(sourcePath)
@@ -485,6 +503,10 @@ PlasmoidItem {
     }
 
     function shiftPinnedItem(targetPath, offset) {
+        if (root.searchQuery.length > 0) {
+            notifyPinnedReorderBlocked()
+            return
+        }
         const ordered = root.pinnedItems.map(function(item) { return item.path })
         const sourceIdx = ordered.indexOf(targetPath)
         const targetIdx = sourceIdx + offset
@@ -561,6 +583,60 @@ PlasmoidItem {
         )
     }
 
+    function copyFileContent(targetPath, itemExists) {
+        if (itemExists === false) {
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
+            return
+        }
+        backend.callJson(
+            "--copy-content " + backend.shQuote(targetPath),
+            function() {
+                root.alertText = ""
+                setStatus("File content copied to clipboard.", true)
+            },
+            function(errMsg, payload) {
+                setStatus(errMsg, true)
+                if (payload && payload.missing) {
+                    showAlert("Item no longer exists:\n" + targetPath)
+                } else {
+                    showAlert(errMsg)
+                }
+            },
+            "Could not copy file content."
+        )
+    }
+
+    function copyFolderFiles(targetPath, itemExists) {
+        if (itemExists === false) {
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
+            return
+        }
+        backend.callJson(
+            "--copy-folder-files " + backend.shQuote(targetPath),
+            function(payload) {
+                root.alertText = ""
+                const count = Number(payload.count || 0)
+                setStatus(
+                    count === 1
+                        ? "Copied 1 file name to clipboard."
+                        : "Copied " + count + " file names to clipboard.",
+                    true
+                )
+            },
+            function(errMsg, payload) {
+                setStatus(errMsg, true)
+                if (payload && payload.missing) {
+                    showAlert("Item no longer exists:\n" + targetPath)
+                } else {
+                    showAlert(errMsg)
+                }
+            },
+            "Could not copy folder file list."
+        )
+    }
+
     // Shared backend bridge, menus, and timers
     // ------------------------------------------------------------------
     Components.BackendClient {
@@ -597,6 +673,12 @@ PlasmoidItem {
         }
         onCopyNameRequested: function(name) {
             root.copyPath(name, "Name copied to clipboard.")
+        }
+        onCopyContentRequested: function(path, exists) {
+            root.copyFileContent(path, exists)
+        }
+        onCopyFolderFilesRequested: function(path, exists) {
+            root.copyFolderFiles(path, exists)
         }
         onAddAppSelected: function(executableUrl) {
             root.addOpenWithApp(backend.localPathFromUrl(executableUrl))
@@ -892,6 +974,9 @@ PlasmoidItem {
                     onTextChanged: {
                         if (root.searchQuery !== text) {
                             root.searchQuery = text
+                            if (root.searchQuery.length === 0) {
+                                root.clearReorderBlockedAlertIfActive()
+                            }
                             root.resetPagination()
                             root.applyFilter()
                         }
@@ -1101,6 +1186,7 @@ PlasmoidItem {
                             onShiftPinned: function(offset) {
                                 root.shiftPinnedItem(model.display_path, offset)
                             }
+                            onPinnedReorderBlocked: root.notifyPinnedReorderBlocked()
                             onOpenContextMenu: function(xPos, yPos) {
                                 menus.contextItemPath = model.display_path
                                 menus.contextItemName = model.display_name
@@ -1141,6 +1227,7 @@ PlasmoidItem {
                     icon.name: "edit-clear"
                     onTriggered: {
                         root.searchQuery = ""
+                        root.clearReorderBlockedAlertIfActive()
                         root.resetPagination()
                         root.applyFilter()
                     }
@@ -1186,10 +1273,12 @@ PlasmoidItem {
             enabled: root.currentTabIndex === 4
             z: 1
             targetListView: listView
+            searchActive: root.searchQuery.length > 0
 
             onMovePinnedRequested: function(sourcePath, targetPath, placeAfter) {
                 root.movePinnedItem(sourcePath, targetPath, placeAfter)
             }
+            onReorderBlocked: root.notifyPinnedReorderBlocked()
             onDroppedUrlsReceived: function(urls) {
                 root.acceptDroppedUrls(urls)
             }

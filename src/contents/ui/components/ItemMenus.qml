@@ -32,6 +32,8 @@ Item {
     signal togglePinnedRequested(string path, bool shouldPin)
     signal copyPathRequested(string path)
     signal copyNameRequested(string name)
+    signal copyContentRequested(string path, bool exists)
+    signal copyFolderFilesRequested(string path, bool exists)
     signal addAppSelected(string executableUrl)
     signal reloadAppsRequested(string targetPath)
     signal editAppsRequested(string configPath)
@@ -228,6 +230,26 @@ Item {
             text: "Copy Name"
             icon.name: "edit-copy"
             onTriggered: menus.copyNameRequested(menus.contextItemName)
+        }
+
+        Controls.MenuItem {
+            visible: !ItemUtils.isFolderKind(menus.contextItemKind)
+            text: "Copy Content"
+            icon.name: "edit-copy"
+            onTriggered: menus.copyContentRequested(
+                menus.contextItemPath,
+                menus.contextItemExists
+            )
+        }
+
+        Controls.MenuItem {
+            visible: ItemUtils.isFolderKind(menus.contextItemKind)
+            text: "Copy File List"
+            icon.name: "edit-copy"
+            onTriggered: menus.copyFolderFilesRequested(
+                menus.contextItemPath,
+                menus.contextItemExists
+            )
         }
     }
 }
