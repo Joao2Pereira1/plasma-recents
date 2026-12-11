@@ -146,11 +146,29 @@ PlasmoidItem {
         }
     }
 
-    function selectTabIfVisible(tabIndex) {
+    function selectVisibleTabAt(visiblePosition) {
         const tabs = tabVisibilityArray()
-        if (tabIndex >= 0 && tabIndex < tabs.length && tabs[tabIndex]) {
-            root.currentTabIndex = tabIndex
+        let seen = 0
+        for (let i = 0; i < tabs.length; ++i) {
+            if (!tabs[i]) continue
+            if (seen === visiblePosition) {
+                root.currentTabIndex = i
+                return
+            }
+            seen += 1
         }
+    }
+
+    function handleEscapeAction() {
+        if (root.searchQuery.length > 0) {
+            root.searchQuery = ""
+            root.resetPagination()
+            root.applyFilter()
+            return
+        }
+        root.pinned = false
+        root.launchingApp = false
+        root.expanded = false
     }
 
     function moveSelection(delta) {
@@ -641,59 +659,6 @@ PlasmoidItem {
         Qt.callLater(function() { root.refresh(false) })
     }
 
-    // Keyboard shortcuts
-    // ------------------------------------------------------------------
-    Shortcut {
-        sequence: "Escape"
-        enabled: root.expanded
-        onActivated: {
-            if (root.searchQuery.length > 0) {
-                root.searchQuery = ""
-                root.resetPagination()
-                root.applyFilter()
-                return
-            }
-            root.pinned = false
-            root.launchingApp = false
-            root.expanded = false
-        }
-    }
-
-    Shortcut {
-        sequence: "F5"
-        enabled: root.expanded
-        onActivated: {
-            root.refresh(true)
-            root.loadOpenWithApps(null, null)
-        }
-    }
-
-    Shortcut {
-        sequence: "Ctrl+1"
-        enabled: root.expanded
-        onActivated: root.selectTabIfVisible(0)
-    }
-    Shortcut {
-        sequence: "Ctrl+2"
-        enabled: root.expanded
-        onActivated: root.selectTabIfVisible(1)
-    }
-    Shortcut {
-        sequence: "Ctrl+3"
-        enabled: root.expanded
-        onActivated: root.selectTabIfVisible(2)
-    }
-    Shortcut {
-        sequence: "Ctrl+4"
-        enabled: root.expanded
-        onActivated: root.selectTabIfVisible(3)
-    }
-    Shortcut {
-        sequence: "Ctrl+5"
-        enabled: root.expanded
-        onActivated: root.selectTabIfVisible(4)
-    }
-
     // Compact representation (panel icon)
     // ------------------------------------------------------------------
     compactRepresentation: Item {
@@ -720,8 +685,9 @@ PlasmoidItem {
 
     // Full representation (popup / desktop widget)
     // ------------------------------------------------------------------
-    fullRepresentation: Item {
+    fullRepresentation: FocusScope {
         id: fullRoot
+        focus: true
 
         Layout.minimumWidth: Kirigami.Units.gridUnit * 16
         Layout.minimumHeight: Kirigami.Units.gridUnit * 16
@@ -730,6 +696,51 @@ PlasmoidItem {
 
         readonly property bool isNarrow: width < Kirigami.Units.gridUnit * 25
         readonly property bool isCompactActions: width < Kirigami.Units.gridUnit * 22
+
+        function focusSearchField() {
+            searchField.forceActiveFocus()
+            searchField.selectAll()
+        }
+
+        onVisibleChanged: {
+            if (visible) {
+                Qt.callLater(function() { searchField.forceActiveFocus() })
+            }
+        }
+
+        Component.onCompleted: {
+            if (visible) {
+                Qt.callLater(function() { searchField.forceActiveFocus() })
+            }
+        }
+
+        Connections {
+            target: root
+            function onExpandedChanged() {
+                if (root.expanded) {
+                    Qt.callLater(function() { searchField.forceActiveFocus() })
+                }
+            }
+        }
+
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Escape) {
+                root.handleEscapeAction()
+                event.accepted = true
+            } else if (event.key === Qt.Key_F5) {
+                root.refresh(true)
+                root.loadOpenWithApps(null, null)
+                event.accepted = true
+            } else if (event.modifiers & Qt.ControlModifier) {
+                if (event.key === Qt.Key_F) {
+                    fullRoot.focusSearchField()
+                    event.accepted = true
+                } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_5) {
+                    root.selectVisibleTabAt(event.key - Qt.Key_1)
+                    event.accepted = true
+                }
+            }
+        }
 
         function emptyTitle() {
             if (root.searchQuery.length > 0) return "No matching items"
@@ -754,12 +765,58 @@ PlasmoidItem {
         }
 
         Shortcut {
-            sequence: "Ctrl+F"
-            enabled: root.expanded
+            sequence: "Escape"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.handleEscapeAction()
+        }
+
+        Shortcut {
+            sequence: "F5"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
             onActivated: {
-                searchField.forceActiveFocus()
-                searchField.selectAll()
+                root.refresh(true)
+                root.loadOpenWithApps(null, null)
             }
+        }
+
+        Shortcut {
+            sequence: "Ctrl+F"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: fullRoot.focusSearchField()
+        }
+
+        Shortcut {
+            sequence: "Ctrl+1"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.selectVisibleTabAt(0)
+        }
+        Shortcut {
+            sequence: "Ctrl+2"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.selectVisibleTabAt(1)
+        }
+        Shortcut {
+            sequence: "Ctrl+3"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.selectVisibleTabAt(2)
+        }
+        Shortcut {
+            sequence: "Ctrl+4"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.selectVisibleTabAt(3)
+        }
+        Shortcut {
+            sequence: "Ctrl+5"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.selectVisibleTabAt(4)
         }
 
         ColumnLayout {
@@ -840,6 +897,10 @@ PlasmoidItem {
                         }
                     }
 
+                    Keys.onEscapePressed: function(event) {
+                        root.handleEscapeAction()
+                        event.accepted = true
+                    }
                     Keys.onDownPressed: {
                         root.moveSelection(1)
                         if (root.selectedIndex >= 0) {

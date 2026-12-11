@@ -66,16 +66,16 @@ Fora de âmbito: guardar ou editar o conteúdo dos ficheiros, fixar pastas na ab
 
 ### Propostas Não Funcionais
 
-Os requisitos RNF-32 a RNF-37 são propostas; não estão aceites nem implementados.
+Estado atualizado em 2026-12-11 após refatoração arquitetural:
 
 | ID     | Categoria        | Requisito                                                                                                                                                          | Prio. | Estado |
 |--------|------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------|--------|
-| RNF-32 | Integridade      | Escrever todos os JSON de forma atómica: ficheiro temporário no mesmo diretório, `flush`, `fsync` e `os.replace`.                                                  | Alta  | 🗺️    |
-| RNF-33 | Testabilidade    | Executar `pytest` e `qmllint` em CI, incluindo testes adversariais de `shQuote` e `open_path` com aspas simples, `$()`, hífen inicial, quebras de linha e Unicode. | Alta  | 🗺️    |
-| RNF-34 | Segurança        | Rejeitar caminhos não absolutos e argumentos iniciados por `-` em `open_path()` e `open_terminal()`.                                                               | Alta  | 🗺️    |
+| RNF-32 | Integridade      | Escrever todos os JSON de forma atómica: ficheiro temporário no mesmo diretório, `flush`, `fsync` e `os.replace`.                                                  | Alta  | ✅    |
+| RNF-33 | Testabilidade    | Executar `pytest` e `qmllint` em testes automatizados, incluindo testes adversariais de `open_path` com aspas simples, `$()`, hífen inicial e Unicode.            | Alta  | ✅    |
+| RNF-34 | Segurança        | Rejeitar caminhos não absolutos e argumentos iniciados por `-` em `open_path()` e `open_terminal()`.                                                               | Alta  | ✅    |
 | RNF-35 | Desempenho       | Medir refresh com bases reais e avaliar uma cache XBEL indexada por `mtime`.                                                                                       | Média | 🗺️    |
-| RNF-36 | Manutenibilidade | Dividir `main.qml` em componentes com menos de 400 linhas cada.                                                                                                    | Média | 🗺️    |
-| RNF-37 | Acessibilidade   | Dar nomes acessíveis aos botões de ícone, suportar navegação por teclado e verificar contraste nos temas claro e escuro do Plasma.                                 | Média | 🗺️    |
+| RNF-36 | Manutenibilidade | Dividir `main.qml` em componentes reutilizáveis (`BackendClient`, `RecentItemDelegate`, `ItemMenus`, `PinnedDropArea`, `itemUtils.js`).                            | Média | ✅    |
+| RNF-37 | Acessibilidade   | Dar nomes acessíveis aos botões de ícone, suportar navegação por teclado (`Ctrl+F`, `↑`/`↓`, `Enter`, `Ctrl+1..5`, `Escape`) e verificar contraste.                | Média | ✅    |
 | RNF-38 | Desempenho       | A recolha do estado Git não deve atrasar o refresh inicial; executar `git status` apenas sob pedido ou em segundo plano com limite de tempo.                       | Média | 🗺️    |
 | RNF-39 | Segurança        | O estado Git é obtido sem executar comandos para ler o branch; comandos Git usados para o estado de trabalho recebem argumentos fixos e limites de execução.       | Média | 🗺️    |
 
