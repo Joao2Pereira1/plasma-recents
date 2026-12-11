@@ -41,7 +41,11 @@ from pinned_store import (
     reorder_pinned_files,
 )
 from terminal import open_terminal
-from utils.copy_path import copy_path_result
+from utils.copy_path import (
+    copy_file_content_result,
+    copy_folder_files_result,
+    copy_path_result,
+)
 from utils.drag_export import cleanup_drag_export, create_folder_zip
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items, inspect_databases
@@ -180,6 +184,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="copy the given path to the system clipboard",
     )
     parser.add_argument(
+        "--copy-content",
+        metavar="PATH",
+        help="copy a UTF-8 text file's content to the system clipboard",
+    )
+    parser.add_argument(
+        "--copy-folder-files",
+        metavar="PATH",
+        help="copy space-separated file names in a folder to the clipboard",
+    )
+    parser.add_argument(
         "--create-folder-zip",
         metavar="PATH",
         help="create a temporary ZIP archive for dragging a folder",
@@ -238,6 +252,10 @@ def _vscode_db_is_valid(config: dict[str, Any]) -> bool:
 def _dispatch_utility_actions(args: argparse.Namespace) -> int | None:
     if args.copy_path is not None:
         return _emit_result(copy_path_result(args.copy_path))
+    if args.copy_content is not None:
+        return _emit_result(copy_file_content_result(args.copy_content))
+    if args.copy_folder_files is not None:
+        return _emit_result(copy_folder_files_result(args.copy_folder_files))
     if args.create_folder_zip is not None:
         return _emit_result(create_folder_zip(args.create_folder_zip))
     if args.cleanup_drag_export is not None:
