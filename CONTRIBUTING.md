@@ -154,7 +154,17 @@ When adding a new feature, consider whether it should also be documented in the 
 
 ## Testing
 
-Test changes on a real KDE Plasma 6 environment whenever possible.
+Run the automated checks before opening a pull request:
+
+```bash
+# Backend unit tests
+pytest -v
+
+# QML lint checks
+qmllint src/contents/ui/*.qml src/contents/ui/components/*.qml src/contents/config/config.qml
+```
+
+Test changes on a real KDE Plasma 6 environment (`plasmoidviewer --applet Pereira.RecentsTracker`) whenever possible.
 
 For changes involving filesystem access, recent items, or editor integration, test with different types of paths and applications when applicable.
 

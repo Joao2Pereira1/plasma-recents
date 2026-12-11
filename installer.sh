@@ -24,7 +24,7 @@ check_dependencies() {
 }
 
 install_plasmoid() {
-    log "Installing KRecentTracker..."
+    log "Installing Plasma Recents..."
 
     [[ -d "$PLASMOID_DIR" ]] ||
         error "Package not found: $PLASMOID_DIR"
@@ -54,7 +54,7 @@ main() {
     install_plasmoid
 
     echo
-    log "KRecentTracker installed successfully."
+    log "Plasma Recents installed successfully."
     log "You can add it through the KDE Plasma widget explorer."
 }
 
