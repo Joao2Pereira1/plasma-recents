@@ -1,28 +1,21 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
-import QtQuick.Dialogs as Dialogs
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
-import org.kde.plasma.plasma5support as Plasma5Support
 import org.kde.plasma.plasmoid
 import "components" as Components
+import "js/itemUtils.js" as ItemUtils
 
-// Recents Tracker
+// Plasma Recents
 // ----------------------------------------------------------------------------
-// KDE Plasma 6 widget that shows recently used items grouped into tabs:
-//   1. VS Code workspaces/files
-//   2. Recently opened files
-//   3. Recently opened folders
-//   4. Most Used (frecency-ranked)
-//
-// The Python helper collects data, validates paths, and launches apps.
-// This file handles the UI, user actions, filtering, and context menus.
+// KDE Plasma 6 widget that surfaces recent VS Code items, system files,
+// folders, frecency-ranked items, and an independent curated Pinned list.
 PlasmoidItem {
     id: root
 
     Plasmoid.icon: Qt.resolvedUrl("../icons/icon.svg")
-    Plasmoid.title: "Recents Tracker"
+    Plasmoid.title: "Plasma Recents"
     preferredRepresentation: compactRepresentation
     hideOnWindowDeactivate: !root.pinned
         && !root.launchingApp
@@ -31,14 +24,14 @@ PlasmoidItem {
 
     // UI state
     // ------------------------------------------------------------------
-
-    property string statusText: "Press Refresh to load recent items."
+    property string statusText: "Ready"
+    property bool statusHighlighted: false
     property string alertText: ""
-    property var openWithApps: []
-    property string selectedOpenWithPath: ""
-    property string appsConfigPath: ""
+    property bool isLoading: false
+
     property string userConfigPath: ""
     property int currentTabIndex: 0
+    property int selectedIndex: 0
     property string searchQuery: ""
     property double lastRefreshTimestampMs: 0
     property double refreshClockMs: Date.now()
@@ -47,8 +40,6 @@ PlasmoidItem {
     property bool launchingApp: false
     property bool selectionDialogOpen: false
     property bool externalDragActive: false
-    property string pinnedDropTargetPath: ""
-    property bool pinnedDropAfterTarget: false
 
     property var widgetConfig: ({
         max_items: 50,
@@ -76,15 +67,7 @@ PlasmoidItem {
         + (widgetConfig.show_pinned_tab !== false ? 1 : 0)
     )
 
-    // Context menu target metadata
-    property string contextItemPath: ""
-    property string contextItemName: ""
-    property string contextItemKind: "file"
-    property bool contextItemExists: true
-    property bool contextItemFavorite: false
-    property bool contextItemPinned: false
-
-    // Recent items
+    // Data sources & models
     // ------------------------------------------------------------------
     property var vscodeItems: []
     property var filesItems: []
@@ -110,27 +93,16 @@ PlasmoidItem {
                                        : currentTabIndex === 3 ? mostUsedItems
                                        : pinnedItems
 
-    // Paths and helpers
+    // Helpers
     // ------------------------------------------------------------------
-
-    readonly property string helperPath: decodeURIComponent(
-        Qt.resolvedUrl("../scripts/main.py").toString().replace(/^file:\/\//, "")
-    )
-
-    function shQuote(value) {
-        return "'" + String(value).replace(/'/g, "'\\''") + "'"
-    }
-
-    function localPathFromUrl(url) {
-        var value = String(url)
-        if (value.startsWith("file://")) {
-            value = value.replace("file://", "")
+    function setStatus(message, highlight) {
+        root.statusText = String(message || "")
+        root.statusHighlighted = Boolean(highlight)
+        if (root.statusHighlighted) {
+            statusResetTimer.restart()
+        } else {
+            statusResetTimer.stop()
         }
-        return decodeURIComponent(value)
-    }
-
-    function transparentColor(baseColor, alpha) {
-        return Qt.rgba(baseColor.r, baseColor.g, baseColor.b, alpha)
     }
 
     function showAlert(message) {
@@ -142,22 +114,30 @@ PlasmoidItem {
         launchKeepOpenTimer.restart()
     }
 
+    function closeAfterLaunch() {
+        launchKeepOpenTimer.stop()
+        root.launchingApp = false
+        if (!root.pinned) root.expanded = false
+    }
+
     function resetPagination() {
         const pageSize = Number(root.widgetConfig.page_size)
         root.visibleLimit = pageSize > 0 ? pageSize : 16
     }
 
-    function ensureVisibleTabSelected() {
-        const tabs = [
+    function tabVisibilityArray() {
+        return [
             root.widgetConfig.show_vscode_tab !== false,
             root.widgetConfig.show_files_tab !== false,
             root.widgetConfig.show_directories_tab !== false,
             root.widgetConfig.show_most_used_tab !== false,
             root.widgetConfig.show_pinned_tab !== false
         ]
-        if (tabs[root.currentTabIndex]) {
-            return
-        }
+    }
+
+    function ensureVisibleTabSelected() {
+        const tabs = tabVisibilityArray()
+        if (tabs[root.currentTabIndex]) return
         for (let i = 0; i < tabs.length; ++i) {
             if (tabs[i]) {
                 root.currentTabIndex = i
@@ -166,197 +146,131 @@ PlasmoidItem {
         }
     }
 
-    function formatRelativeTime(timestampSec) {
-        const ts = Number(timestampSec)
-        if (!ts || ts <= 0) return ""
-
-        const nowSec = Math.floor(Date.now() / 1000)
-        const diff = Math.max(0, nowSec - ts)
-
-        if (diff < 60) return "just now"
-        if (diff < 3600) {
-            const mins = Math.floor(diff / 60)
-            return mins + (mins === 1 ? " min ago" : " mins ago")
+    function selectTabIfVisible(tabIndex) {
+        const tabs = tabVisibilityArray()
+        if (tabIndex >= 0 && tabIndex < tabs.length && tabs[tabIndex]) {
+            root.currentTabIndex = tabIndex
         }
-        if (diff < 86400) {
-            const hours = Math.floor(diff / 3600)
-            return hours + (hours === 1 ? " h ago" : " h ago")
+    }
+
+    function moveSelection(delta) {
+        const count = currentModel.count
+        if (count <= 0) {
+            root.selectedIndex = -1
+            return
         }
-        const days = Math.floor(diff / 86400)
-        if (days === 1) return "yesterday"
-        if (days < 30) return days + " days ago"
-        return new Date(ts * 1000).toLocaleDateString()
+        const base = root.selectedIndex < 0 ? 0 : root.selectedIndex
+        root.selectedIndex = Math.max(0, Math.min(count - 1, base + delta))
     }
 
-    function lastRefreshLabel() {
-        if (root.lastRefreshTimestampMs <= 0) return ""
-        const seconds = Math.max(
-            0,
-            Math.floor((root.refreshClockMs - root.lastRefreshTimestampMs) / 1000)
-        )
-        if (seconds < 60) return "Updated just now"
-        if (seconds < 3600) {
-            const minutes = Math.floor(seconds / 60)
-            return "Updated " + minutes + (minutes === 1 ? " min ago" : " mins ago")
+    function openSelectedItem(openFolderInstead) {
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
         }
-        if (seconds < 86400) {
-            const hours = Math.floor(seconds / 3600)
-            return "Updated " + hours + (hours === 1 ? " hour ago" : " hours ago")
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        if (openFolderInstead) {
+            openContainingFolder(entry.display_path)
+        } else {
+            openItemPrimary(entry.display_path, entry.display_exists)
         }
-        const days = Math.floor(seconds / 86400)
-        return "Updated " + days + (days === 1 ? " day ago" : " days ago")
     }
 
-    // Item type helpers
-    // ------------------------------------------------------------------
+    function applyFilter() {
+        const filtered = ItemUtils.searchItems(root.searchQuery, currentItems)
+        root.totalFilteredCount = filtered.length
+        const maxCount = Math.min(filtered.length, root.visibleLimit)
 
-    function normalizedKind(kind) {
-        return String(kind || "").toLowerCase().trim()
-    }
+        const pinnedLookup = ({})
+        for (let p = 0; p < root.pinnedItems.length; ++p) {
+            pinnedLookup[root.pinnedItems[p].path] = true
+        }
 
-    function kindLabel(kind) {
-        const value = normalizedKind(kind)
-        if (value === "workspace") return "Workspace"
-        if (value === "folder" || value === "project" || value === "pasta" || value === "projeto") return "Folder"
-        if (value === "file" || value === "ficheiro") return "File"
-        return kind || "Item"
-    }
-
-    function kindColor(kind) {
-        const value = normalizedKind(kind)
-        if (value === "workspace") return Kirigami.Theme.negativeTextColor
-        if (value === "folder" || value === "project" || value === "pasta" || value === "projeto") return Kirigami.Theme.neutralTextColor
-        if (value === "file" || value === "ficheiro") return Kirigami.Theme.positiveTextColor
-        return Kirigami.Theme.highlightColor
-    }
-
-    // Python helper communication
-    // ------------------------------------------------------------------
-
-    function runHelper(args, callback) {
-        executable.exec("python3 " + shQuote(helperPath) + " " + args, callback)
-    }
-
-    function parseJsonResponse(stdout) {
-        const clean = String(stdout || "").trim()
-        if (!clean) return null
-        return JSON.parse(clean)
-    }
-
-    // Core actions
-    // ------------------------------------------------------------------
-
-    function normalizeItemList(rawList, defaultKind) {
-        let out = []
-        if (!rawList) return out
-        for (let i = 0; i < rawList.length; ++i) {
-            let item = rawList[i]
-            out.push({
-                name: String(item.name || ""),
-                path: String(item.path || ""),
-                kind: String(item.kind || defaultKind),
-                exists: item.exists !== false,
-                favorite: Boolean(item.favorite),
-                url: String(item.url || ""),
-                timestamp: Number(item.timestamp || 0)
+        currentModel.clear()
+        for (let i = 0; i < maxCount; ++i) {
+            const item = filtered[i]
+            currentModel.append({
+                display_name: item.name,
+                display_path: item.path,
+                display_kind: item.kind,
+                display_exists: item.exists !== false,
+                display_favorite: Boolean(item.favorite),
+                display_pinned: Boolean(pinnedLookup[item.path]),
+                display_url: item.url,
+                display_time: ItemUtils.formatRelativeTime(item.timestamp)
             })
         }
-        return out
+        root.selectedIndex = currentModel.count > 0
+            ? Math.min(Math.max(0, root.selectedIndex), currentModel.count - 1)
+            : -1
     }
 
+    // Backend operations
+    // ------------------------------------------------------------------
     function refresh(forceRescan) {
-        statusText = "Loading recent items..."
+        root.isLoading = true
+        setStatus("Loading recent items…", false)
         const args = forceRescan === true ? "--force-refresh" : ""
 
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusText = "Could not refresh recent items."
-                showAlert("Backend error while refreshing recent items.")
-                console.log("refresh() failed:", exitCode, exitStatus, stderr)
-                return
-            }
+        backend.callJson(
+            args,
+            function(payload) {
+                root.isLoading = false
+                if (payload.config) root.widgetConfig = payload.config
+                if (payload.configPath) root.userConfigPath = String(payload.configPath)
 
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                statusText = "Could not load recent items."
-                showAlert("Invalid data received from backend.")
-                console.log("refresh() JSON parsing failed:", e.message)
-                console.log("refresh() stdout:", stdout)
-                return
-            }
+                root.vscodeItems = ItemUtils.normalizeItemList(payload.vscode, "file")
+                root.filesItems = ItemUtils.normalizeItemList(payload.recent_files, "file")
+                root.foldersItems = ItemUtils.normalizeItemList(payload.recent_dirs, "folder")
+                root.mostUsedItems = ItemUtils.normalizeItemList(payload.most_used, "file")
+                root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                root.lastRefreshTimestampMs = Date.now()
+                root.refreshClockMs = root.lastRefreshTimestampMs
 
-            if (!payload) {
-                statusText = "Empty response from backend."
-                return
-            }
+                ensureVisibleTabSelected()
+                resetPagination()
+                applyFilter()
 
-            if (payload.config) {
-                root.widgetConfig = payload.config
-            }
-            if (payload.configPath) {
-                root.userConfigPath = String(payload.configPath)
-            }
-
-            root.vscodeItems = normalizeItemList(payload.vscode, "file")
-            root.filesItems = normalizeItemList(payload.recent_files, "file")
-            root.foldersItems = normalizeItemList(payload.recent_dirs, "folder")
-            root.mostUsedItems = normalizeItemList(payload.most_used, "file")
-            root.pinnedItems = normalizeItemList(payload.pinned, "file")
-            root.lastRefreshTimestampMs = Date.now()
-            root.refreshClockMs = root.lastRefreshTimestampMs
-
-            ensureVisibleTabSelected()
-            resetPagination()
-            applyFilter()
-
-            if (payload.errors && payload.errors.length > 0) {
-                showAlert(payload.errors.join("\n"))
-                statusText = "Updated with warnings."
-            } else {
-                root.alertText = ""
-                statusText = "Recent items updated."
-            }
-        })
+                if (payload.errors && payload.errors.length > 0) {
+                    showAlert(payload.errors.join("\n"))
+                    setStatus("Updated with warnings.", true)
+                } else {
+                    root.alertText = ""
+                    setStatus("Ready", false)
+                }
+            },
+            function(errMsg) {
+                root.isLoading = false
+                setStatus(errMsg, true)
+                showAlert(errMsg)
+            },
+            "Could not refresh recent items."
+        )
     }
 
     function loadOpenWithApps(forPath, onLoaded) {
         const args = forPath
-            ? "--list-apps --for-path " + shQuote(forPath)
+            ? "--list-apps --for-path " + backend.shQuote(forPath)
             : "--list-apps"
 
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusText = "Could not load applications."
-                console.log("loadOpenWithApps() failed:", exitCode, exitStatus, stderr)
-                return
-            }
-
-            try {
-                const payload = parseJsonResponse(stdout)
-                if (!payload || !payload.ok) {
-                    statusText = "Could not load applications."
-                    return
-                }
-
-                root.openWithApps = payload.apps || []
-                root.appsConfigPath = payload.appsPath || ""
-                if (onLoaded) {
-                    onLoaded()
-                }
-            } catch (e) {
-                statusText = "Could not load application list."
-                console.log("loadOpenWithApps() JSON parsing failed:", e.message)
-            }
-        })
+        backend.callJson(
+            args,
+            function(payload) {
+                menus.openWithApps = payload.apps || []
+                menus.appsConfigPath = payload.appsPath || ""
+                if (onLoaded) onLoaded()
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
+            },
+            "Could not load applications."
+        )
     }
 
     function openItemPrimary(targetPath, itemExists) {
         if (itemExists === false) {
-            const msg = "Item no longer exists:\n" + targetPath
-            statusText = "Item no longer exists."
-            showAlert(msg)
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
             return
         }
         const app = root.currentTabIndex === 0 ? "code" : "default"
@@ -365,267 +279,202 @@ PlasmoidItem {
 
     function openPath(targetPath, appCommand) {
         const app = appCommand && appCommand.length > 0 ? appCommand : "default"
-        const args = "--open " + shQuote(targetPath) + " --app " + shQuote(app)
+        const args = "--open " + backend.shQuote(targetPath)
+            + " --app " + backend.shQuote(app)
         holdPopupDuringLaunch()
 
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || (payload && !payload.ok)) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not open the item."
-                statusText = errMsg
+        backend.callJson(
+            args,
+            function() {
+                root.alertText = ""
+                setStatus(
+                    app === "default"
+                        ? "Opened with default application."
+                        : "Opened with " + app + ".",
+                    true
+                )
+                closeAfterLaunch()
+            },
+            function(errMsg, payload) {
+                setStatus(errMsg, true)
                 if (payload && payload.missing) {
                     showAlert("Item no longer exists:\n" + targetPath)
                 } else {
                     showAlert(errMsg)
                 }
-                return
-            }
-
-            root.alertText = ""
-            statusText = app === "default"
-                ? "Opened with the default application."
-                : "Opened with " + app + "."
-            closeAfterLaunch()
-        })
+            },
+            "Could not open the item."
+        )
     }
 
     function openContainingFolder(targetPath) {
-        const args = "--open-folder " + shQuote(targetPath)
         holdPopupDuringLaunch()
-
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || (payload && !payload.ok)) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not open containing folder."
-                statusText = errMsg
+        backend.callJson(
+            "--open-folder " + backend.shQuote(targetPath),
+            function() {
+                root.alertText = ""
+                setStatus("Opened containing folder.", true)
+                closeAfterLaunch()
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
-
-            root.alertText = ""
-            statusText = "Opened containing folder."
-            closeAfterLaunch()
-        })
+            },
+            "Could not open containing folder."
+        )
     }
 
     function openInTerminal(targetPath, itemExists) {
         if (itemExists === false) {
-            const msg = "Item no longer exists:\n" + targetPath
-            statusText = "Item no longer exists."
-            showAlert(msg)
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
             return
         }
-
-        const args = "--open-terminal " + shQuote(targetPath)
         holdPopupDuringLaunch()
-
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || (payload && !payload.ok)) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not open terminal."
-                statusText = errMsg
+        backend.callJson(
+            "--open-terminal " + backend.shQuote(targetPath),
+            function() {
+                root.alertText = ""
+                setStatus("Opened in terminal.", true)
+                closeAfterLaunch()
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
-
-            root.alertText = ""
-            statusText = "Opened in terminal."
-            closeAfterLaunch()
-        })
+            },
+            "Could not open terminal."
+        )
     }
 
     function toggleFavorite(targetPath) {
-        const args = "--toggle-favorite " + shQuote(targetPath)
-
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || !payload || !payload.ok) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not update favorite."
-                statusText = errMsg
+        backend.callJson(
+            "--toggle-favorite " + backend.shQuote(targetPath),
+            function(payload) {
+                setStatus(
+                    payload.favorite
+                        ? "Added to Favorites."
+                        : "Removed from Favorites.",
+                    true
+                )
+                refresh(false)
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
-
-            statusText = payload.favorite
-                ? "Item pinned to favorites."
-                : "Item removed from favorites."
-            refresh(false)
-        })
-    }
-
-    function isPinnedPath(targetPath) {
-        return root.pinnedItems.some(function(item) {
-            return item.path === targetPath
-        })
+            },
+            "Could not update Favorites."
+        )
     }
 
     function setPinned(targetPath, shouldPin) {
-        const option = shouldPin ? "--add-pinned " : "--remove-pinned "
-        const args = option + shQuote(targetPath)
-
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || !payload || !payload.ok) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not update Pinned files."
-                statusText = errMsg
+        const flag = shouldPin ? "--add-pinned " : "--remove-pinned "
+        backend.callJson(
+            flag + backend.shQuote(targetPath),
+            function(payload) {
+                root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                applyFilter()
+                const pinnedEntry = (payload.pinned || []).find(function(item) {
+                    return item.path === targetPath
+                })
+                const itemKind = ItemUtils.normalizedKind(
+                    pinnedEntry ? pinnedEntry.kind : menus.contextItemKind
+                )
+                const label = itemKind === "folder" ? "Folder" : "File"
+                setStatus(
+                    shouldPin
+                        ? (payload.added ? label + " added to Pinned." : label + " is already pinned.")
+                        : label + " removed from Pinned.",
+                    true
+                )
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
-
-            root.pinnedItems = normalizeItemList(payload.pinned, "file")
-            applyFilter()
-            const pinnedEntry = (payload.pinned || []).find(function(item) {
-                return item.path === targetPath
-            })
-            const itemKind = root.normalizedKind(
-                pinnedEntry ? pinnedEntry.kind : root.contextItemKind
-            )
-            const itemLabel = itemKind === "folder" ? "Folder" : "File"
-            statusText = shouldPin
-                ? (payload.added ? itemLabel + " added to Pinned." : itemLabel + " is already pinned.")
-                : itemLabel + " removed from Pinned."
-        })
+            },
+            "Could not update Pinned items."
+        )
     }
 
-    function addPinnedFiles(paths) {
-        const validPaths = paths.filter(function(path) {
-            return Boolean(path)
-        })
+    function addPinnedPaths(paths) {
+        const validPaths = paths.filter(function(path) { return Boolean(path) })
         if (validPaths.length === 0) return
 
         const args = validPaths.map(function(path) {
-            return "--add-pinned " + shQuote(path)
+            return "--add-pinned " + backend.shQuote(path)
         }).join(" ")
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
 
-            if (exitCode !== 0 || !payload || !payload.ok) {
+        backend.callJson(
+            args,
+            function(payload) {
+                if (Array.isArray(payload.pinned)) {
+                    root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                    applyFilter()
+                }
+                if (payload.added_count === 0) {
+                    setStatus("Dropped items are already pinned.", true)
+                } else {
+                    setStatus(
+                        payload.added_count === 1
+                            ? "Item added to Pinned."
+                            : payload.added_count + " items added to Pinned.",
+                        true
+                    )
+                }
+            },
+            function(errMsg, payload) {
+                if (payload && Array.isArray(payload.pinned)) {
+                    root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                    applyFilter()
+                }
                 const errors = payload && Array.isArray(payload.errors)
                     ? payload.errors
-                    : [payload && payload.error
-                        ? payload.error
-                        : "Could not add dropped files to Pinned."]
-                statusText = "Some items could not be added to Pinned."
+                    : [errMsg]
+                setStatus("Some items could not be added to Pinned.", true)
                 showAlert(errors.join("\n"))
-            } else if (payload.added_count === 0) {
-                statusText = "Dropped items are already pinned."
-            } else {
-                statusText = payload.added_count === 1
-                    ? "Item added to Pinned."
-                    : payload.added_count + " items added to Pinned."
-            }
-
-            if (payload && Array.isArray(payload.pinned)) {
-                root.pinnedItems = normalizeItemList(payload.pinned, "file")
-                applyFilter()
-            }
-        })
+            },
+            "Could not add dropped items to Pinned."
+        )
     }
 
-    function movePinnedFile(sourcePath, targetPath, placeAfter) {
-        if (sourcePath === targetPath) return
-
-        const orderedPaths = root.pinnedItems.map(function(item) {
-            return item.path
-        })
-        const sourceIndex = orderedPaths.indexOf(sourcePath)
-        const targetIndex = orderedPaths.indexOf(targetPath)
-        if (sourceIndex < 0 || targetIndex < 0) return
-
-        const movedPath = orderedPaths.splice(sourceIndex, 1)[0]
-        let insertionIndex = targetIndex + (placeAfter ? 1 : 0)
-        if (sourceIndex < insertionIndex) insertionIndex -= 1
-        orderedPaths.splice(insertionIndex, 0, movedPath)
-        const args = "--reorder-pinned " + shQuote(JSON.stringify(orderedPaths))
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || !payload || !payload.ok) {
-                const errMsg = payload && payload.error
-                    ? payload.error
-                    : "Could not save the Pinned order."
-                statusText = errMsg
+    function savePinnedOrder(orderedPaths) {
+        backend.callJson(
+            "--reorder-pinned " + backend.shQuote(JSON.stringify(orderedPaths)),
+            function(payload) {
+                root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                applyFilter()
+                setStatus("Pinned order updated.", true)
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
+            },
+            "Could not save the Pinned order."
+        )
+    }
 
-            root.pinnedItems = normalizeItemList(payload.pinned, "file")
-            applyFilter()
-            statusText = "Pinned order updated."
-        })
+    function movePinnedItem(sourcePath, targetPath, placeAfter) {
+        if (sourcePath === targetPath) return
+        const ordered = root.pinnedItems.map(function(item) { return item.path })
+        const sourceIdx = ordered.indexOf(sourcePath)
+        const targetIdx = ordered.indexOf(targetPath)
+        if (sourceIdx < 0 || targetIdx < 0) return
+
+        const moved = ordered.splice(sourceIdx, 1)[0]
+        let insertion = targetIdx + (placeAfter ? 1 : 0)
+        if (sourceIdx < insertion) insertion -= 1
+        ordered.splice(insertion, 0, moved)
+        savePinnedOrder(ordered)
     }
 
     function shiftPinnedItem(targetPath, offset) {
-        const orderedPaths = root.pinnedItems.map(function(item) { return item.path })
-        const sourceIndex = orderedPaths.indexOf(targetPath)
-        const targetIndex = sourceIndex + offset
-        if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= orderedPaths.length) return
-        const movedPath = orderedPaths.splice(sourceIndex, 1)[0]
-        orderedPaths.splice(targetIndex, 0, movedPath)
-        const args = "--reorder-pinned " + shQuote(JSON.stringify(orderedPaths))
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try { payload = parseJsonResponse(stdout) } catch (e) { payload = null }
-            if (exitCode !== 0 || !payload || !payload.ok) {
-                const errMsg = payload && payload.error ? payload.error : "Could not save the Pinned order."
-                statusText = errMsg
-                showAlert(errMsg)
-                return
-            }
-            root.pinnedItems = normalizeItemList(payload.pinned, "file")
-            applyFilter()
-            statusText = "Pinned order updated."
-        })
+        const ordered = root.pinnedItems.map(function(item) { return item.path })
+        const sourceIdx = ordered.indexOf(targetPath)
+        const targetIdx = sourceIdx + offset
+        if (sourceIdx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return
+
+        const moved = ordered.splice(sourceIdx, 1)[0]
+        ordered.splice(targetIdx, 0, moved)
+        savePinnedOrder(ordered)
     }
 
     function acceptDroppedUrls(urls) {
@@ -634,7 +483,7 @@ PlasmoidItem {
         for (let i = 0; i < urls.length; ++i) {
             const url = String(urls[i])
             if (url.startsWith("file://")) {
-                paths.push(localPathFromUrl(url))
+                paths.push(backend.localPathFromUrl(url))
             } else {
                 ignoredCount += 1
             }
@@ -643,210 +492,111 @@ PlasmoidItem {
             showAlert("Only local file or folder URLs can be added to Pinned.")
         }
         if (paths.length === 0 && ignoredCount === 0) {
-            statusText = "No local items were dropped."
+            setStatus("No local items were dropped.", true)
         }
-        addPinnedFiles(paths)
-    }
-
-    function closeAfterLaunch() {
-        launchKeepOpenTimer.stop()
-        root.launchingApp = false
-        if (!root.pinned) root.expanded = false
+        addPinnedPaths(paths)
     }
 
     function addOpenWithApp(executablePath) {
-        statusText = "Adding application..."
-        const args = "--add-app " + shQuote(executablePath)
-
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || !payload || !payload.ok) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not add application."
-                statusText = errMsg
+        setStatus("Adding application…", false)
+        backend.callJson(
+            "--add-app " + backend.shQuote(executablePath),
+            function(payload) {
+                setStatus("Application added.", true)
+                loadOpenWithApps(menus.selectedOpenWithPath, null)
+                openPath(
+                    menus.selectedOpenWithPath,
+                    payload.command ? payload.command : executablePath
+                )
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
-
-            statusText = "Application added."
-            root.loadOpenWithApps(root.selectedOpenWithPath, null)
-
-            if (payload.command) {
-                root.openPath(root.selectedOpenWithPath, payload.command)
-            } else {
-                root.openPath(root.selectedOpenWithPath, executablePath)
-            }
-        })
+            },
+            "Could not add application."
+        )
     }
 
     function showOpenWithMenu(targetPath, anchorItem, itemExists) {
         if (itemExists === false) {
-            const msg = "Item no longer exists:\n" + targetPath
-            statusText = "Item no longer exists."
-            showAlert(msg)
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
             return
         }
-        selectedOpenWithPath = targetPath
+        menus.selectedOpenWithPath = targetPath
         loadOpenWithApps(targetPath, function() {
-            if (anchorItem) {
-                openWithMenu.popup(anchorItem, 0, anchorItem.height)
-            } else {
-                openWithMenu.popup()
-            }
+            menus.popupOpenWith(anchorItem)
         })
     }
 
-    function copyPath(path, successMessage) {
-        const args = "--copy-path " + shQuote(path)
-
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            let payload = null
-            try {
-                payload = parseJsonResponse(stdout)
-            } catch (e) {
-                payload = null
-            }
-
-            if (exitCode !== 0 || (payload && !payload.ok)) {
-                const errMsg = (payload && payload.error)
-                    ? payload.error
-                    : "Could not copy path."
-                statusText = errMsg
+    function copyPath(value, successMessage) {
+        backend.callJson(
+            "--copy-path " + backend.shQuote(value),
+            function() {
+                setStatus(successMessage || "Path copied to clipboard.", true)
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
                 showAlert(errMsg)
-                return
-            }
-
-            statusText = successMessage || "Path copied to clipboard."
-        })
+            },
+            "Could not copy path."
+        )
     }
 
-    // Search & filtering
+    // Shared backend bridge, menus, and timers
     // ------------------------------------------------------------------
-
-    function fuzzyMatch(query, target) {
-        query = query.toLowerCase()
-        target = target.toLowerCase()
-
-        if (query.length === 0) return { match: true, score: 0 }
-
-        let queryIdx = 0
-        let score = 0
-        let lastMatchIdx = -1
-        let consecutiveBonus = 0
-
-        for (let i = 0; i < target.length && queryIdx < query.length; i++) {
-            if (target[i] === query[queryIdx]) {
-                if (i === 0) score += 10
-
-                if (lastMatchIdx === i - 1) {
-                    consecutiveBonus += 5
-                    score += consecutiveBonus
-                } else {
-                    consecutiveBonus = 0
-                }
-
-                if (i > 0 && /[\/_\-\s.]/.test(target[i - 1])) {
-                    score += 8
-                }
-
-                score += 1
-                lastMatchIdx = i
-                queryIdx++
-            }
-        }
-
-        const isMatch = queryIdx === query.length
-        if (isMatch) score -= target.length * 0.1
-
-        return { match: isMatch, score: isMatch ? score : -1 }
+    Components.BackendClient {
+        id: backend
     }
 
-    function searchItems(query, items) {
-        if (!query || query.length === 0) return items
+    Components.ItemMenus {
+        id: menus
+        currentTabIndex: root.currentTabIndex
 
-        let results = []
-        for (let item of items) {
-            let nameMatch = fuzzyMatch(query, item.name)
-            let pathMatch = fuzzyMatch(query, item.path)
-
-            if (nameMatch.match || pathMatch.match) {
-                let finalScore = nameMatch.match
-                    ? nameMatch.score * 1.5
-                    : pathMatch.score
-                results.push({ item: item, score: finalScore })
-            }
+        onOpenPrimaryRequested: function(path, exists) {
+            root.openItemPrimary(path, exists)
         }
-
-        results.sort((a, b) => b.score - a.score)
-        return results.map(r => r.item)
-    }
-
-    function applyFilter() {
-        const filtered = searchItems(root.searchQuery, currentItems)
-        root.totalFilteredCount = filtered.length
-        const maxCount = Math.min(filtered.length, root.visibleLimit)
-
-        currentModel.clear()
-        for (let i = 0; i < maxCount; ++i) {
-            let item = filtered[i]
-            currentModel.append({
-                display_name: item.name,
-                display_path: item.path,
-                display_kind: item.kind,
-                display_exists: item.exists !== false,
-                display_favorite: Boolean(item.favorite),
-                display_pinned: root.isPinnedPath(item.path),
-                display_url: item.url,
-                display_time: formatRelativeTime(item.timestamp)
-            })
+        onOpenWithRequested: function(path, exists) {
+            root.showOpenWithMenu(path, null, exists)
         }
-    }
-
-    // Backend process execution
-    // ------------------------------------------------------------------
-    Plasma5Support.DataSource {
-        id: executable
-        engine: "executable"
-        connectedSources: []
-
-        property var callbacks: ({})
-
-        function uniqueCommand(cmd) {
-            let candidate = cmd
-            while (connectedSources.indexOf(candidate) !== -1 || callbacks[candidate]) {
-                candidate += " "
-            }
-            return candidate
+        onOpenAppRequested: function(path, command) {
+            root.openPath(path, command)
         }
-
-        function exec(cmd, callback) {
-            const commandId = uniqueCommand(cmd)
-            if (callback) {
-                callbacks[commandId] = callback
-            }
-            connectSource(commandId)
+        onOpenFolderRequested: function(path) {
+            root.openContainingFolder(path)
         }
-
-        onNewData: function(sourceName, data) {
-            const callback = callbacks[sourceName]
-            if (callback) {
-                callback(
-                    sourceName,
-                    data["exit code"],
-                    data["exit status"],
-                    data["stdout"] || "",
-                    data["stderr"] || ""
-                )
-                delete callbacks[sourceName]
-            }
-            disconnectSource(sourceName)
+        onOpenTerminalRequested: function(path, exists) {
+            root.openInTerminal(path, exists)
+        }
+        onToggleFavoriteRequested: function(path) {
+            root.toggleFavorite(path)
+        }
+        onTogglePinnedRequested: function(path, shouldPin) {
+            root.setPinned(path, shouldPin)
+        }
+        onCopyPathRequested: function(path) {
+            root.copyPath(path, "Path copied to clipboard.")
+        }
+        onCopyNameRequested: function(name) {
+            root.copyPath(name, "Name copied to clipboard.")
+        }
+        onAddAppSelected: function(executableUrl) {
+            root.addOpenWithApp(backend.localPathFromUrl(executableUrl))
+        }
+        onReloadAppsRequested: function(targetPath) {
+            root.loadOpenWithApps(targetPath, null)
+        }
+        onEditAppsRequested: function(configPath) {
+            root.openPath(configPath, "default")
+        }
+        onAddPinnedFileSelected: function(fileUrl) {
+            root.setPinned(backend.localPathFromUrl(fileUrl), true)
+        }
+        onAddPinnedFolderSelected: function(folderUrl) {
+            root.setPinned(backend.localPathFromUrl(folderUrl), true)
+        }
+        onSelectionDialogStateChanged: function(isOpen) {
+            root.selectionDialogOpen = isOpen
         }
     }
 
@@ -855,6 +605,13 @@ PlasmoidItem {
         interval: 800
         repeat: false
         onTriggered: root.launchingApp = false
+    }
+
+    Timer {
+        id: statusResetTimer
+        interval: 3500
+        repeat: false
+        onTriggered: root.statusHighlighted = false
     }
 
     Timer {
@@ -880,10 +637,22 @@ PlasmoidItem {
         }
     }
 
+    Component.onCompleted: {
+        Qt.callLater(function() { root.refresh(false) })
+    }
+
+    // Keyboard shortcuts
+    // ------------------------------------------------------------------
     Shortcut {
         sequence: "Escape"
         enabled: root.expanded
         onActivated: {
+            if (root.searchQuery.length > 0) {
+                root.searchQuery = ""
+                root.resetPagination()
+                root.applyFilter()
+                return
+            }
             root.pinned = false
             root.launchingApp = false
             root.expanded = false
@@ -899,164 +668,34 @@ PlasmoidItem {
         }
     }
 
-    // Dialogs & menus
+    Shortcut {
+        sequence: "Ctrl+1"
+        enabled: root.expanded
+        onActivated: root.selectTabIfVisible(0)
+    }
+    Shortcut {
+        sequence: "Ctrl+2"
+        enabled: root.expanded
+        onActivated: root.selectTabIfVisible(1)
+    }
+    Shortcut {
+        sequence: "Ctrl+3"
+        enabled: root.expanded
+        onActivated: root.selectTabIfVisible(2)
+    }
+    Shortcut {
+        sequence: "Ctrl+4"
+        enabled: root.expanded
+        onActivated: root.selectTabIfVisible(3)
+    }
+    Shortcut {
+        sequence: "Ctrl+5"
+        enabled: root.expanded
+        onActivated: root.selectTabIfVisible(4)
+    }
+
+    // Compact representation (panel icon)
     // ------------------------------------------------------------------
-
-    Dialogs.FileDialog {
-        id: appFileDialog
-        title: "Choose application"
-        currentFolder: "file:///usr/share/applications"
-        nameFilters: ["Applications (*.desktop)", "All files (*)"]
-
-        onAccepted: {
-            const appPath = root.localPathFromUrl(appFileDialog.selectedFile)
-            addOpenWithApp(appPath)
-        }
-    }
-
-    Dialogs.FolderDialog {
-        id: pinnedFolderDialog
-        title: "Add folder to Pinned"
-        onAccepted: {
-            root.setPinned(root.localPathFromUrl(selectedFolder), true)
-            root.selectionDialogOpen = false
-        }
-        onRejected: root.selectionDialogOpen = false
-    }
-
-    Controls.Menu {
-        id: addPinnedMenu
-        Controls.MenuItem {
-            text: "Add File…"
-            onTriggered: {
-                root.selectionDialogOpen = true
-                pinnedFileDialog.open()
-            }
-        }
-        Controls.MenuItem {
-            text: "Add Folder…"
-            onTriggered: {
-                root.selectionDialogOpen = true
-                pinnedFolderDialog.open()
-            }
-        }
-    }
-
-    Dialogs.FileDialog {
-        id: pinnedFileDialog
-        title: "Add file to Pinned"
-        nameFilters: ["All files (*)"]
-
-        onAccepted: {
-            const filePath = root.localPathFromUrl(pinnedFileDialog.selectedFile)
-            root.setPinned(filePath, true)
-            root.selectionDialogOpen = false
-        }
-        onRejected: root.selectionDialogOpen = false
-    }
-
-    Component.onCompleted: {
-        Qt.callLater(function() { root.refresh(false) })
-    }
-
-    Controls.Menu {
-        id: openWithMenu
-
-        Repeater {
-            model: root.openWithApps
-
-            delegate: Controls.MenuItem {
-                text: modelData.name
-                onTriggered: {
-                    root.openPath(root.selectedOpenWithPath, modelData.command)
-                }
-            }
-        }
-
-        Controls.MenuSeparator {}
-
-        Controls.MenuItem {
-            text: "Add application..."
-            onTriggered: appFileDialog.open()
-        }
-
-        Controls.MenuItem {
-            text: "Reload applications"
-            onTriggered: root.loadOpenWithApps(root.selectedOpenWithPath, null)
-        }
-
-        Controls.MenuItem {
-            text: "Edit apps.json"
-            enabled: root.appsConfigPath.length > 0
-            onTriggered: root.openPath(root.appsConfigPath, "default")
-        }
-    }
-
-    Controls.Menu {
-        id: itemContextMenu
-
-        Controls.MenuItem {
-            text: root.currentTabIndex === 0 ? "Code" : "Open"
-            icon.name: root.currentTabIndex === 0 ? "vscode" : "document-open"
-            Accessible.name: root.currentTabIndex === 0 ? "Open in Code" : "Open"
-            onTriggered: root.openItemPrimary(root.contextItemPath, root.contextItemExists)
-        }
-
-        Controls.MenuItem {
-            text: "Open with..."
-            icon.name: "system-run"
-            onTriggered: root.showOpenWithMenu(
-                root.contextItemPath,
-                null,
-                root.contextItemExists
-            )
-        }
-
-        Controls.MenuItem {
-            text: "Open Containing Folder"
-            icon.name: "folder-open"
-            onTriggered: root.openContainingFolder(root.contextItemPath)
-        }
-
-        Controls.MenuItem {
-            text: "Open in Terminal"
-            icon.name: "utilities-terminal"
-            onTriggered: root.openInTerminal(root.contextItemPath, root.contextItemExists)
-        }
-
-        Controls.MenuSeparator {}
-
-        Controls.MenuItem {
-            text: root.contextItemFavorite ? "Unpin Favorite" : "Pin to Favorites"
-            icon.name: root.contextItemFavorite ? "non-starred-symbolic" : "starred-symbolic"
-            onTriggered: root.toggleFavorite(root.contextItemPath)
-        }
-
-        Controls.MenuItem {
-            visible: root.currentTabIndex === 4
-                || root.normalizedKind(root.contextItemKind) === "file"
-                || root.normalizedKind(root.contextItemKind) === "folder"
-            text: root.contextItemPinned ? "Remove from Pinned" : "Add to Pinned"
-            icon.name: root.contextItemPinned ? "list-remove" : "list-add"
-            onTriggered: root.setPinned(root.contextItemPath, !root.contextItemPinned)
-        }
-
-        Controls.MenuItem {
-            text: "Copy Path"
-            icon.name: "edit-copy"
-            onTriggered: root.copyPath(root.contextItemPath)
-        }
-
-        Controls.MenuItem {
-            text: "Copy Name"
-            icon.name: "edit-copy"
-            onTriggered: root.copyPath(root.contextItemName, "Name copied to clipboard.")
-        }
-    }
-
-    // UI: compact representation (panel icon)
-    // ------------------------------------------------------------------
-
     compactRepresentation: Item {
         id: compact
 
@@ -1079,9 +718,8 @@ PlasmoidItem {
         }
     }
 
-    // UI: full representation (expanded panel)
+    // Full representation (popup / desktop widget)
     // ------------------------------------------------------------------
-
     fullRepresentation: Item {
         id: fullRoot
 
@@ -1093,31 +731,60 @@ PlasmoidItem {
         readonly property bool isNarrow: width < Kirigami.Units.gridUnit * 25
         readonly property bool isCompactActions: width < Kirigami.Units.gridUnit * 22
 
+        function emptyTitle() {
+            if (root.searchQuery.length > 0) return "No matching items"
+            if (root.currentTabIndex === 0) return "No VS Code items found"
+            if (root.currentTabIndex === 1) return "No recent files"
+            if (root.currentTabIndex === 2) return "No recent folders"
+            if (root.currentTabIndex === 3) return "No frequently used items yet"
+            return "No pinned items yet"
+        }
+
+        function emptyExplanation() {
+            if (root.searchQuery.length > 0) {
+                return "Try a different query or clear the current filter."
+            }
+            if (root.currentTabIndex === 0) {
+                return "Open a workspace or configure a custom state.vscdb path in settings."
+            }
+            if (root.currentTabIndex === 4) {
+                return "Use Add or drop local files and folders here to keep them handy."
+            }
+            return "Files and folders you open will appear here automatically."
+        }
+
+        Shortcut {
+            sequence: "Ctrl+F"
+            enabled: root.expanded
+            onActivated: {
+                searchField.forceActiveFocus()
+                searchField.selectAll()
+            }
+        }
+
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: Kirigami.Units.smallSpacing * 2
             spacing: Kirigami.Units.smallSpacing
 
-            // Header: title + pin + manual refresh button
+            // Header
             RowLayout {
                 Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
 
                 PlasmaComponents.Label {
-                    text: "Recents Tracker"
+                    text: "Plasma Recents"
                     font.bold: true
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.2
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
 
-                Controls.ToolButton {
-                    id: pinButton
-                    icon.name: "window-pin"
-                    checkable: true
-                    checked: root.pinned
-                    onToggled: root.pinned = checked
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.text: checked ? "Unpin popup" : "Pin popup open"
+                Controls.BusyIndicator {
+                    visible: root.isLoading
+                    running: visible
+                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                    implicitHeight: Kirigami.Units.iconSizes.smallMedium
                 }
 
                 Controls.Button {
@@ -1125,32 +792,31 @@ PlasmoidItem {
                     visible: root.currentTabIndex === 4
                     text: "Add"
                     icon.name: "list-add"
-                    onClicked: addPinnedMenu.popup(addPinnedButton, 0, addPinnedButton.height)
+                    onClicked: menus.popupAddPinned(addPinnedButton)
                     Accessible.name: "Add a file or folder to Pinned"
                 }
 
-                PlasmaComponents.Label {
-                    visible: root.lastRefreshTimestampMs > 0
-                    text: root.lastRefreshLabel()
-                    opacity: 0.75
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
-                    Layout.maximumWidth: fullRoot.width * 0.25
-                    Layout.alignment: Qt.AlignVCenter
+                Controls.ToolButton {
+                    id: keepOpenButton
+                    icon.name: "window-pin"
+                    checkable: true
+                    checked: root.pinned
+                    onToggled: root.pinned = checked
+                    Accessible.name: checked
+                        ? "Allow popup to auto-close"
+                        : "Keep popup open"
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: Accessible.name
                 }
 
-                Controls.Button {
-                    text: "Refresh"
+                Controls.ToolButton {
                     icon.name: "view-refresh"
-                    display: fullRoot.isNarrow
-                        ? Controls.AbstractButton.IconOnly
-                        : Controls.AbstractButton.TextBesideIcon
-                    Controls.ToolTip.visible: fullRoot.isNarrow && hovered
-                    Controls.ToolTip.text: "Refresh"
+                    Accessible.name: "Refresh (F5)"
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: "Refresh (F5)"
                     onClicked: {
-                        refresh(true)
-                        loadOpenWithApps(null, null)
+                        root.refresh(true)
+                        root.loadOpenWithApps(null, null)
                     }
                 }
             }
@@ -1163,21 +829,42 @@ PlasmoidItem {
                 Kirigami.SearchField {
                     id: searchField
                     Layout.fillWidth: true
-                    placeholderText: i18n("Search for items")
+                    placeholderText: i18n("Search items… (Ctrl+F)")
+                    text: root.searchQuery
 
                     onTextChanged: {
-                        root.searchQuery = text
-                        root.resetPagination()
-                        root.applyFilter()
+                        if (root.searchQuery !== text) {
+                            root.searchQuery = text
+                            root.resetPagination()
+                            root.applyFilter()
+                        }
+                    }
+
+                    Keys.onDownPressed: {
+                        root.moveSelection(1)
+                        if (root.selectedIndex >= 0) {
+                            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+                        }
+                    }
+                    Keys.onUpPressed: {
+                        root.moveSelection(-1)
+                        if (root.selectedIndex >= 0) {
+                            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+                        }
+                    }
+                    Keys.onReturnPressed: function(event) {
+                        root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
+                    }
+                    Keys.onEnterPressed: function(event) {
+                        root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
                     }
                 }
 
                 PlasmaComponents.Label {
                     visible: root.searchQuery.length > 0
-                    text: root.totalFilteredCount + " of " + root.currentItems.length + " items"
-                    opacity: 0.75
+                    text: root.totalFilteredCount + " / " + root.currentItems.length
+                    opacity: 0.7
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
-                    horizontalAlignment: Text.AlignRight
                     Layout.alignment: Qt.AlignVCenter
                 }
             }
@@ -1234,7 +921,7 @@ PlasmoidItem {
                 }
             }
 
-            // Alert banner for missing items or backend errors
+            // Alert banner
             Kirigami.InlineMessage {
                 id: alertBanner
                 Layout.fillWidth: true
@@ -1249,611 +936,201 @@ PlasmoidItem {
                 }
             }
 
-            // Status line
-            PlasmaComponents.Label {
-                Layout.fillWidth: true
-                text: statusText
-                opacity: 1.0
-                color: Kirigami.Theme.highlightColor
-                font.bold: true
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
-                elide: Text.ElideMiddle
-                maximumLineCount: 1
-            }
-
-            // Item list
-            Controls.ScrollView {
+            // Item list + empty placeholder
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                clip: true
-                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
 
-                ListView {
-                    id: listView
-                    model: root.currentModel
-                    spacing: Kirigami.Units.smallSpacing
-                    boundsBehavior: Flickable.StopAtBounds
+                Controls.ScrollView {
+                    anchors.fill: parent
+                    clip: true
+                    Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
 
-                    footer: Item {
-                        width: listView.width
-                        height: showMoreButton.visible ? showMoreButton.implicitHeight + Kirigami.Units.smallSpacing : 0
+                    ListView {
+                        id: listView
+                        focus: true
+                        model: root.currentModel
+                        spacing: Kirigami.Units.smallSpacing
+                        boundsBehavior: Flickable.StopAtBounds
 
-                        Controls.Button {
-                            id: showMoreButton
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            visible: root.totalFilteredCount > root.visibleLimit
-                            text: "Show more (" + (root.totalFilteredCount - root.visibleLimit) + " remaining)"
-                            onClicked: {
-                                const step = Number(root.widgetConfig.page_size) || 16
-                                root.visibleLimit += step
-                                root.applyFilter()
+                        Keys.onDownPressed: {
+                            root.moveSelection(1)
+                            if (root.selectedIndex >= 0) {
+                                positionViewAtIndex(root.selectedIndex, ListView.Contain)
+                            }
+                        }
+                        Keys.onUpPressed: {
+                            root.moveSelection(-1)
+                            if (root.selectedIndex >= 0) {
+                                positionViewAtIndex(root.selectedIndex, ListView.Contain)
+                            }
+                        }
+                        Keys.onReturnPressed: function(event) {
+                            root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
+                        }
+                        Keys.onEnterPressed: function(event) {
+                            root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
+                        }
+
+                        footer: Item {
+                            width: listView.width
+                            height: showMoreButton.visible
+                                ? showMoreButton.implicitHeight + Kirigami.Units.smallSpacing
+                                : 0
+
+                            Controls.Button {
+                                id: showMoreButton
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                visible: root.totalFilteredCount > root.visibleLimit
+                                text: "Show more ("
+                                    + (root.totalFilteredCount - root.visibleLimit)
+                                    + " remaining)"
+                                onClicked: {
+                                    const step = Number(root.widgetConfig.page_size) || 16
+                                    root.visibleLimit += step
+                                    root.applyFilter()
+                                }
+                            }
+                        }
+
+                        delegate: Components.RecentItemDelegate {
+                            id: delegateItem
+                            width: listView.width
+
+                            itemName: model.display_name
+                            itemPath: model.display_path
+                            itemKind: model.display_kind
+                            itemExists: model.display_exists
+                            itemFavorite: model.display_favorite
+                            itemPinned: model.display_pinned
+                            itemUrl: model.display_url
+                            itemTime: model.display_time
+                            itemIndex: index
+                            pinnedCount: root.pinnedItems.length
+                            currentTabIndex: root.currentTabIndex
+                            searchActive: root.searchQuery.length > 0
+                            isNarrow: fullRoot.isNarrow
+                            isCompactActions: fullRoot.isCompactActions
+                            isSelected: index === root.selectedIndex
+                            isDropTarget: pinnedDropArea.dropTargetPath === model.display_path
+                            dropAfterTarget: pinnedDropArea.dropAfterTarget
+                            backendClient: backend
+
+                            onSelected: root.selectedIndex = index
+                            onOpenPrimary: root.openItemPrimary(
+                                model.display_path,
+                                model.display_exists
+                            )
+                            onOpenWith: function(anchor) {
+                                root.showOpenWithMenu(
+                                    model.display_path,
+                                    anchor,
+                                    model.display_exists
+                                )
+                            }
+                            onOpenTerminal: root.openInTerminal(
+                                model.display_path,
+                                model.display_exists
+                            )
+                            onCopyPath: root.copyPath(
+                                model.display_path,
+                                "Path copied to clipboard."
+                            )
+                            onToggleFavorite: root.toggleFavorite(model.display_path)
+                            onShiftPinned: function(offset) {
+                                root.shiftPinnedItem(model.display_path, offset)
+                            }
+                            onOpenContextMenu: function(xPos, yPos) {
+                                menus.contextItemPath = model.display_path
+                                menus.contextItemName = model.display_name
+                                menus.contextItemKind = model.display_kind
+                                menus.contextItemExists = model.display_exists
+                                menus.contextItemFavorite = model.display_favorite
+                                menus.contextItemPinned = model.display_pinned
+                                menus.popupContext(delegateItem, xPos, yPos)
+                            }
+                            onExternalDragChanged: function(active) {
+                                root.externalDragActive = active
+                            }
+                            onStatusMessage: function(message) {
+                                root.setStatus(message, true)
+                            }
+                            onAlertMessage: function(message) {
+                                root.showAlert(message)
                             }
                         }
                     }
+                }
 
-                    header: Item {
-                        width: listView.width
-                        height: root.currentTabIndex === 4
-                            && root.totalFilteredCount === 0
-                            ? emptyPinnedLabel.implicitHeight
-                                + Kirigami.Units.largeSpacing
-                            : 0
+                Kirigami.PlaceholderMessage {
+                    anchors.centerIn: parent
+                    width: parent.width - Kirigami.Units.largeSpacing * 4
+                    visible: !root.isLoading && root.totalFilteredCount === 0
+                    icon.name: root.searchQuery.length > 0
+                        ? "edit-find"
+                        : (root.currentTabIndex === 4 ? "pin" : "folder-recent")
+                    text: fullRoot.emptyTitle()
+                    explanation: fullRoot.emptyExplanation()
+                    helpfulAction: root.searchQuery.length > 0 ? clearSearchAction : null
+                }
 
-                        PlasmaComponents.Label {
-                            id: emptyPinnedLabel
-                            anchors.centerIn: parent
-                            visible: root.currentTabIndex === 4
-                                && root.totalFilteredCount === 0
-                            text: root.searchQuery.length > 0
-                                ? "No pinned items match your search."
-                                : "No pinned items yet. Use Add or drop items here."
-                            opacity: 0.65
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.Wrap
-                        }
+                Kirigami.Action {
+                    id: clearSearchAction
+                    text: "Clear search"
+                    icon.name: "edit-clear"
+                    onTriggered: {
+                        root.searchQuery = ""
+                        root.resetPagination()
+                        root.applyFilter()
                     }
+                }
+            }
 
-                    delegate: Controls.ItemDelegate {
-                        id: itemDelegate
-                        width: listView.width
-                        implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
-                        opacity: model.display_exists ? 1.0 : 0.65
+            // Subtle footer bar (feedback + item count + last refresh)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
 
-                        background: Item {
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: Kirigami.Units.smallSpacing
-                                color: root.pinnedDropTargetPath === model.display_path
-                                    ? root.transparentColor(Kirigami.Theme.highlightColor, 0.14)
-                                    : "transparent"
-                            }
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: root.statusText
+                    color: root.statusHighlighted
+                        ? Kirigami.Theme.highlightColor
+                        : Kirigami.Theme.textColor
+                    font.bold: root.statusHighlighted
+                    opacity: root.statusHighlighted ? 1.0 : 0.6
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+                    elide: Text.ElideMiddle
+                    maximumLineCount: 1
+                }
 
-                            Rectangle {
-                                visible: root.pinnedDropTargetPath === model.display_path
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.leftMargin: Kirigami.Units.smallSpacing
-                                anchors.rightMargin: Kirigami.Units.smallSpacing
-                                height: 3
-                                y: root.pinnedDropAfterTarget
-                                    ? parent.height - height
-                                    : 0
-                                radius: height / 2
-                                color: Kirigami.Theme.highlightColor
-                            }
-                        }
-
-                        onDoubleClicked: {
-                            root.openItemPrimary(model.display_path, model.display_exists)
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            acceptedButtons: Qt.RightButton
-                            onClicked: function(mouse) {
-                                root.contextItemPath = model.display_path
-                                root.contextItemName = model.display_name
-                                root.contextItemKind = model.display_kind
-                                root.contextItemExists = model.display_exists
-                                root.contextItemFavorite = model.display_favorite
-                                root.contextItemPinned = model.display_pinned
-                                itemContextMenu.popup(itemDelegate, mouse.x, mouse.y)
-                            }
-                        }
-
-                        contentItem: ColumnLayout {
-                            id: itemLayout
-                            spacing: Kirigami.Units.smallSpacing
-
-                            // Name + favorite + Not found + kind tag
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                Rectangle {
-                                    id: fileDragHandle
-                                    readonly property bool fileDrag:
-                                        (root.currentTabIndex === 1
-                                            || root.currentTabIndex === 4)
-                                        && root.normalizedKind(model.display_kind) === "file"
-                                        && model.display_exists
-                                        && model.display_url.length > 0
-                                    readonly property bool isFolder:
-                                        ["folder", "project", "pasta", "projeto"].indexOf(
-                                            root.normalizedKind(model.display_kind)
-                                        ) >= 0
-                                    readonly property bool folderDrag:
-                                        root.currentTabIndex !== 4 && isFolder
-                                    property string dragUrl: ""
-                                    property string dragToken: ""
-                                    property bool dragReady: false
-                                    property bool preparingZip: false
-                                    property bool zipDragCancelled: false
-                                    property bool temporaryFolderZip: folderDrag
-                                        && dragToken.length > 0
-
-                                    function prepareFolderArchive() {
-                                        if (preparingZip || dragToken.length > 0) return
-                                        preparingZip = true
-                                        zipDragCancelled = false
-                                        dragReady = false
-                                        root.externalDragActive = true
-                                        root.statusText = "Preparing folder ZIP..."
-                                        root.runHelper(
-                                            "--create-folder-zip " + root.shQuote(model.display_path),
-                                            function(cmd, exitCode, exitStatus, stdout, stderr) {
-                                                preparingZip = false
-                                                let payload = null
-                                                try {
-                                                    payload = root.parseJsonResponse(stdout)
-                                                } catch (error) {
-                                                    payload = null
-                                                }
-                                                if (!payload || !payload.ok) {
-                                                    root.externalDragActive = false
-                                                    root.statusText = payload && payload.error
-                                                        ? String(payload.error)
-                                                        : "Could not prepare folder ZIP."
-                                                    root.showAlert(root.statusText)
-                                                    return
-                                                }
-                                                if (zipDragCancelled || !pinnedDragHandler.active) {
-                                                    root.runHelper(
-                                                        "--cleanup-drag-export " + root.shQuote(payload.token),
-                                                        function() {}
-                                                    )
-                                                    root.externalDragActive = false
-                                                    return
-                                                }
-                                                dragToken = String(payload.token)
-                                                dragUrl = String(payload.url)
-                                                dragReady = dragUrl.length > 0
-                                                if (!dragReady) {
-                                                    root.runHelper(
-                                                        "--cleanup-drag-export " + root.shQuote(dragToken),
-                                                        function() {}
-                                                    )
-                                                    dragToken = ""
-                                                }
-                                                root.statusText = dragReady
-                                                    ? "Folder ZIP ready to drop."
-                                                    : "Could not prepare folder ZIP."
-                                                if (!dragReady) {
-                                                    root.externalDragActive = false
-                                                    root.showAlert(root.statusText)
-                                                }
-                                            }
-                                        )
-                                    }
-
-                                    visible: fileDrag
-                                        || (model.display_exists && folderDrag)
-                                        || (root.currentTabIndex === 4 && model.display_exists)
-                                    implicitWidth: dragLabel.implicitWidth
-                                        + dragIcon.implicitWidth
-                                        + Kirigami.Units.largeSpacing * 2
-                                        + Kirigami.Units.smallSpacing
-                                    implicitHeight: Math.max(
-                                        dragLabel.implicitHeight,
-                                        dragIcon.implicitHeight
-                                    ) + Kirigami.Units.smallSpacing * 2
-                                    Layout.preferredWidth: visible ? implicitWidth : 0
-                                    Layout.preferredHeight: visible ? implicitHeight : 0
-                                    Layout.alignment: Qt.AlignVCenter
-                                    radius: Kirigami.Units.smallSpacing
-                                    color: root.transparentColor(
-                                        Kirigami.Theme.highlightColor,
-                                        0.12
-                                    )
-                                    border.color: root.transparentColor(
-                                        Kirigami.Theme.highlightColor,
-                                        0.5
-                                    )
-                                    border.width: 1
-                                    property string pinnedDragPath:
-                                        root.currentTabIndex === 4
-                                        ? model.display_path
-                                        : ""
-
-                                    RowLayout {
-                                        anchors.centerIn: parent
-                                        spacing: Kirigami.Units.smallSpacing
-
-                                        Kirigami.Icon {
-                                            id: dragIcon
-                                            source: "handle-sort"
-                                            implicitWidth: Kirigami.Units.iconSizes.small
-                                            implicitHeight: Kirigami.Units.iconSizes.small
-                                        }
-
-                                        PlasmaComponents.Label {
-                                            id: dragLabel
-                                            text: root.currentTabIndex === 4
-                                                ? "Move"
-                                                : (fileDragHandle.folderDrag ? "ZIP & Drag" : "Drag")
-                                            font.bold: true
-                                            color: Kirigami.Theme.highlightColor
-                                        }
-                                    }
-
-                                    Drag.dragType: Drag.Automatic
-                                    Drag.active: pinnedDragHandler.active
-                                        && (folderDrag ? dragReady : true)
-                                    Drag.keys: ["pinned-file"]
-                                    Drag.supportedActions: folderDrag
-                                        ? Qt.CopyAction | Qt.LinkAction
-                                        : Qt.CopyAction
-                                    Drag.mimeData: ({
-                                        "text/uri-list": (folderDrag ? dragUrl : model.display_url) + "\r\n"
-                                    })
-                                    Drag.onDragStarted: {
-                                        root.externalDragActive = true
-                                    }
-                                    Drag.onDragFinished: function(dropAction) {
-                                        const archiveWasDropped = dropAction === Qt.CopyAction
-                                            || dropAction === Qt.LinkAction
-                                        if (dragToken.length > 0 && !archiveWasDropped) {
-                                            root.runHelper(
-                                                "--cleanup-drag-export " + root.shQuote(dragToken),
-                                                function() {}
-                                            )
-                                        } else if (dragToken.length > 0) {
-                                            root.statusText = dropAction === Qt.LinkAction
-                                                ? "ZIP linked; it remains available for 24 hours."
-                                                : "ZIP copied; it remains available for 24 hours."
-                                        }
-                                        dragToken = ""
-                                        dragUrl = ""
-                                        dragReady = false
-                                        preparingZip = false
-                                        root.externalDragActive = false
-                                    }
-
-                                    DragHandler {
-                                        id: pinnedDragHandler
-                                        target: null
-                                        cursorShape: active
-                                            ? Qt.ClosedHandCursor
-                                            : Qt.OpenHandCursor
-                                        onActiveChanged: {
-                                            if (active && fileDragHandle.folderDrag) {
-                                                fileDragHandle.prepareFolderArchive()
-                                            } else if (!active && fileDragHandle.preparingZip) {
-                                                fileDragHandle.zipDragCancelled = true
-                                                root.externalDragActive = false
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Controls.ToolButton {
-                                    visible: root.currentTabIndex === 4
-                                    icon.name: "go-up"
-                                    enabled: root.pinnedItems.findIndex(function(item) {
-                                        return item.path === model.display_path
-                                    }) > 0
-                                    onClicked: root.shiftPinnedItem(model.display_path, -1)
-                                    Controls.ToolTip.text: "Move up"
-                                    Controls.ToolTip.visible: hovered
-                                    Accessible.name: "Move item up"
-                                }
-
-                                Controls.ToolButton {
-                                    visible: root.currentTabIndex === 4
-                                    icon.name: "go-down"
-                                    enabled: {
-                                        const index = root.pinnedItems.findIndex(function(item) {
-                                            return item.path === model.display_path
-                                        })
-                                        return index >= 0 && index < root.pinnedItems.length - 1
-                                    }
-                                    onClicked: root.shiftPinnedItem(model.display_path, 1)
-                                    Controls.ToolTip.text: "Move down"
-                                    Controls.ToolTip.visible: hovered
-                                    Accessible.name: "Move item down"
-                                }
-
-                                Kirigami.Icon {
-                                    visible: model.display_favorite
-                                    source: "starred-symbolic"
-                                    implicitWidth: Kirigami.Units.iconSizes.small
-                                    implicitHeight: Kirigami.Units.iconSizes.small
-                                    color: "#d49a00"
-                                    Accessible.name: "Favorite"
-                                }
-
-                                PlasmaComponents.Label {
-                                    text: model.display_name
-                                    color: root.kindColor(model.display_kind)
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: Kirigami.Units.gridUnit * 4
-                                }
-
-                                PlasmaComponents.Label {
-                                    visible: !fullRoot.isNarrow && model.display_time.length > 0
-                                    text: model.display_time
-                                    opacity: 0.6
-                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
-                                }
-
-                                Rectangle {
-                                    visible: !model.display_exists
-                                    Layout.alignment: Qt.AlignVCenter
-                                    implicitWidth: missingText.implicitWidth + Kirigami.Units.largeSpacing
-                                    implicitHeight: missingText.implicitHeight + Kirigami.Units.smallSpacing
-                                    radius: Kirigami.Units.smallSpacing
-                                    color: root.transparentColor(Kirigami.Theme.negativeTextColor, 0.18)
-                                    border.color: root.transparentColor(Kirigami.Theme.negativeTextColor, 0.65)
-                                    border.width: 1
-
-                                    PlasmaComponents.Label {
-                                        id: missingText
-                                        anchors.centerIn: parent
-                                        text: "NOT FOUND"
-                                        color: Kirigami.Theme.negativeTextColor
-                                        font.bold: true
-                                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
-                                    }
-                                }
-
-                                Rectangle {
-                                    Layout.alignment: Qt.AlignVCenter
-                                    implicitWidth: kindText.implicitWidth + Kirigami.Units.largeSpacing
-                                    implicitHeight: kindText.implicitHeight + Kirigami.Units.smallSpacing
-                                    radius: Kirigami.Units.smallSpacing
-                                    color: root.transparentColor(root.kindColor(model.display_kind), 0.18)
-                                    border.color: root.transparentColor(root.kindColor(model.display_kind), 0.65)
-                                    border.width: 1
-
-                                    PlasmaComponents.Label {
-                                        id: kindText
-                                        anchors.centerIn: parent
-                                        text: root.kindLabel(model.display_kind).toUpperCase()
-                                        color: root.kindColor(model.display_kind)
-                                        font.bold: true
-                                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
-                                    }
-                                }
-                            }
-
-                            // Full path (+ relative timestamp when narrow)
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                PlasmaComponents.Label {
-                                    id: itemPathLabel
-                                    Layout.fillWidth: true
-                                    text: model.display_path
-                                    opacity: 0.5
-                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
-                                    elide: Text.ElideLeft
-                                    maximumLineCount: 1
-
-                                    Controls.ToolTip.visible:
-                                        pathHoverHandler.hovered && itemPathLabel.truncated
-                                    Controls.ToolTip.text: model.display_path
-
-                                    HoverHandler {
-                                        id: pathHoverHandler
-                                    }
-                                }
-
-                                PlasmaComponents.Label {
-                                    visible: fullRoot.isNarrow && model.display_time.length > 0
-                                    text: model.display_time
-                                    opacity: 0.6
-                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
-                                }
-                            }
-
-                            // Responsive wrapping action buttons
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: Kirigami.Units.smallSpacing
-
-                                Controls.Button {
-                                    text: root.currentTabIndex === 0 ? "Code" : "Open"
-                                    icon.name: root.currentTabIndex === 0 ? "vscode" : "document-open"
-                                    Accessible.name: root.currentTabIndex === 0 ? "Open in Code" : "Open"
-                                    display: fullRoot.isCompactActions
-                                        ? Controls.AbstractButton.IconOnly
-                                        : Controls.AbstractButton.TextBesideIcon
-                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
-                                    Controls.ToolTip.text: text
-                                    onClicked: {
-                                        root.openItemPrimary(model.display_path, model.display_exists)
-                                    }
-                                }
-
-                                Controls.Button {
-                                    id: openWithButton
-                                    text: "Open with..."
-                                    icon.name: "system-run"
-                                    display: fullRoot.isCompactActions
-                                        ? Controls.AbstractButton.IconOnly
-                                        : Controls.AbstractButton.TextBesideIcon
-                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
-                                    Controls.ToolTip.text: text
-                                    onClicked: root.showOpenWithMenu(
-                                        model.display_path,
-                                        openWithButton,
-                                        model.display_exists
-                                    )
-                                }
-
-                                Controls.Button {
-                                    id: terminalButton
-                                    text: "Terminal"
-                                    icon.name: "utilities-terminal"
-                                    display: fullRoot.isCompactActions
-                                        ? Controls.AbstractButton.IconOnly
-                                        : Controls.AbstractButton.TextBesideIcon
-                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
-                                    Controls.ToolTip.text: text
-                                    onClicked: root.openInTerminal(
-                                        model.display_path,
-                                        model.display_exists
-                                    )
-                                }
-
-                                Controls.Button {
-                                    id: copyPathButton
-                                    text: "Copy path"
-                                    icon.name: "edit-copy"
-                                    display: fullRoot.isCompactActions
-                                        ? Controls.AbstractButton.IconOnly
-                                        : Controls.AbstractButton.TextBesideIcon
-                                    Controls.ToolTip.visible: fullRoot.isCompactActions && hovered
-                                    Controls.ToolTip.text: text
-                                    onClicked: root.copyPath(model.display_path)
-                                }
-                            }
-                        }
-                    }
+                PlasmaComponents.Label {
+                    visible: root.lastRefreshTimestampMs > 0
+                    text: ItemUtils.lastRefreshLabel(
+                        root.lastRefreshTimestampMs,
+                        root.refreshClockMs
+                    ) + " · " + root.totalFilteredCount
+                    opacity: 0.55
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.82
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
                 }
             }
         }
 
-        DropArea {
+        // DropArea for adding local items and reordering on the Pinned tab
+        Components.PinnedDropArea {
             id: pinnedDropArea
             anchors.fill: parent
             enabled: root.currentTabIndex === 4
             z: 1
+            targetListView: listView
 
-            function updateInsertionTarget(drag) {
-                const sourcePath = drag.source
-                    ? String(drag.source.pinnedDragPath || "")
-                    : ""
-                if (!sourcePath) {
-                    root.pinnedDropTargetPath = ""
-                    return
-                }
-
-                const listPoint = listView.mapFromItem(pinnedDropArea, drag.x, drag.y)
-                const contentPoint = listView.mapToItem(
-                    listView.contentItem,
-                    listPoint.x,
-                    listPoint.y
-                )
-                const targetIndex = listView.indexAt(contentPoint.x, contentPoint.y)
-                if (targetIndex < 0) {
-                    root.pinnedDropTargetPath = ""
-                    return
-                }
-
-                const targetItem = listView.model.get(targetIndex)
-                const targetDelegate = listView.itemAtIndex(targetIndex)
-                if (!targetDelegate || targetItem.display_path === sourcePath) {
-                    root.pinnedDropTargetPath = ""
-                    return
-                }
-                root.pinnedDropTargetPath = targetItem.display_path
-                root.pinnedDropAfterTarget = contentPoint.y
-                    >= targetDelegate.y + targetDelegate.height / 2
+            onMovePinnedRequested: function(sourcePath, targetPath, placeAfter) {
+                root.movePinnedItem(sourcePath, targetPath, placeAfter)
             }
-
-            function acceptPinnedDrop(drag) {
-                const listPoint = listView.mapFromItem(
-                    pinnedDropArea,
-                    drag.x,
-                    drag.y
-                )
-                const overList = listPoint.x >= 0
-                    && listPoint.y >= 0
-                    && listPoint.x <= listView.width
-                    && listPoint.y <= listView.height
-                const isInternalPinnedDrag = drag.source
-                    && Boolean(drag.source.pinnedDragPath)
-                const isTemporaryFolderZip = drag.source
-                    && Boolean(drag.source.temporaryFolderZip)
-                drag.accepted = overList
-                    && !isTemporaryFolderZip
-                    && (drag.hasUrls || isInternalPinnedDrag)
-                if (drag.accepted) {
-                    drag.accept(Qt.CopyAction)
-                }
-            }
-
-            onEntered: function(drag) {
-                acceptPinnedDrop(drag)
-                updateInsertionTarget(drag)
-            }
-
-            onPositionChanged: function(drag) {
-                acceptPinnedDrop(drag)
-                updateInsertionTarget(drag)
-            }
-
-            onExited: {
-                root.pinnedDropTargetPath = ""
-            }
-
-            onDropped: function(drop) {
-                const listPoint = listView.mapFromItem(
-                    pinnedDropArea,
-                    drop.x,
-                    drop.y
-                )
-                const overList = listPoint.x >= 0
-                    && listPoint.y >= 0
-                    && listPoint.x <= listView.width
-                    && listPoint.y <= listView.height
-                if (!overList) return
-
-                const sourcePath = drop.source
-                    ? String(drop.source.pinnedDragPath || "")
-                    : ""
-                if (sourcePath) {
-                    updateInsertionTarget(drop)
-                    const targetPath = root.pinnedDropTargetPath
-                    const placeAfter = root.pinnedDropAfterTarget
-                    const contentPoint = listView.mapToItem(
-                        listView.contentItem,
-                        listPoint.x,
-                        listPoint.y
-                    )
-                    const targetIndex = listView.indexAt(
-                        contentPoint.x,
-                        contentPoint.y
-                    )
-                    if (targetIndex >= 0) {
-                        const targetItem = listView.model.get(targetIndex)
-                        root.movePinnedFile(
-                            sourcePath,
-                            targetPath || targetItem.display_path,
-                            placeAfter
-                        )
-                    }
-                    root.pinnedDropTargetPath = ""
-                    drop.accept(Qt.CopyAction)
-                    return
-                }
-
-                if (drop.hasUrls) {
-                    drop.accept(Qt.CopyAction)
-                    root.acceptDroppedUrls(drop.urls)
-                }
+            onDroppedUrlsReceived: function(urls) {
+                root.acceptDroppedUrls(urls)
             }
         }
     }

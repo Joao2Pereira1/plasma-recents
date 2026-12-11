@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs as Dialogs
 import org.kde.kirigami as Kirigami
-import org.kde.plasma.plasma5support as Plasma5Support
+import "components" as Components
 
 Controls.ScrollView {
     id: configPage
@@ -14,39 +14,23 @@ Controls.ScrollView {
     property string configFilePath: ""
     property string appsFilePath: ""
     property string statusMessage: ""
+    property bool vscodeDbValid: true
 
-    readonly property string helperPath: decodeURIComponent(
-        Qt.resolvedUrl("../scripts/main.py").toString().replace(/^file:\/\//, "")
-    )
-
-    function shQuote(value) {
-        return "'" + String(value).replace(/'/g, "'\\''") + "'"
-    }
-
-    function localPathFromUrl(url) {
-        var value = String(url)
-        if (value.startsWith("file://")) {
-            value = value.replace("file://", "")
-        }
-        return decodeURIComponent(value)
-    }
-
-    function runHelper(args, callback) {
-        configExec.exec("python3 " + shQuote(helperPath) + " " + args, callback)
-    }
+    readonly property int enabledTabCount:
+        (showVscodeCheck.checked ? 1 : 0)
+        + (showFilesCheck.checked ? 1 : 0)
+        + (showDirsCheck.checked ? 1 : 0)
+        + (showMostUsedCheck.checked ? 1 : 0)
+        + (showPinnedCheck.checked ? 1 : 0)
 
     function loadSettings() {
-        runHelper("--get-config", function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusMessage = "Failed to load config.json."
-                return
-            }
-            try {
-                const payload = JSON.parse(String(stdout || "").trim())
-                if (!payload || !payload.ok || !payload.config) return
-
+        backend.callJson(
+            "--get-config",
+            function(payload) {
+                if (!payload.config) return
                 const cfg = payload.config
                 configFilePath = String(payload.configPath || "")
+                vscodeDbValid = payload.vscodeDbValid !== false
                 maxItemsSpin.value = Number(cfg.max_items) || 50
                 pageSizeSpin.value = Number(cfg.page_size) || 16
                 refreshIntervalSpin.value = Number(cfg.refresh_interval) || 0
@@ -65,29 +49,29 @@ Controls.ScrollView {
                 excludedArea.text = dirs.join("\n")
                 unsavedChanges = false
                 statusMessage = ""
-            } catch (e) {
-                statusMessage = "Could not parse config.json response."
-            }
-        })
+            },
+            function(errMsg) {
+                statusMessage = errMsg
+            },
+            "Failed to load config.json."
+        )
 
-        runHelper("--apps-path", function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) return
-            try {
-                const payload = JSON.parse(String(stdout || "").trim())
-                if (payload && payload.ok && payload.appsPath) {
+        backend.callJson(
+            "--apps-path",
+            function(payload) {
+                if (payload.appsPath) {
                     appsFilePath = String(payload.appsPath)
                 }
-            } catch (e) {
-                // Ignore non-fatal lookup error
-            }
-        })
+            },
+            null
+        )
     }
 
     function saveConfig() {
         const excluded = excludedArea.text
             .split("\n")
-            .map(line => line.trim())
-            .filter(line => line.length > 0)
+            .map(function(line) { return line.trim() })
+            .filter(function(line) { return line.length > 0 })
 
         const payload = {
             max_items: maxItemsSpin.value,
@@ -104,46 +88,25 @@ Controls.ScrollView {
             excluded_directories: excluded
         }
 
-        const args = "--set-config " + shQuote(JSON.stringify(payload))
-        runHelper(args, function(cmd, exitCode, exitStatus, stdout, stderr) {
-            if (exitCode !== 0) {
-                statusMessage = "Failed to save config.json."
-                return
-            }
-            unsavedChanges = false
-            statusMessage = "Configuration saved to config.json."
-        })
+        const args = "--set-config " + backend.shQuote(JSON.stringify(payload))
+        backend.callJson(
+            args,
+            function(response) {
+                vscodeDbValid = response.vscodeDbValid !== false
+                unsavedChanges = false
+                statusMessage = vscodeDbValid
+                    ? "Configuration saved to config.json."
+                    : "Saved, but the configured VS Code database file does not exist."
+            },
+            function(errMsg) {
+                statusMessage = errMsg
+            },
+            "Failed to save config.json."
+        )
     }
 
-    Plasma5Support.DataSource {
-        id: configExec
-        engine: "executable"
-        connectedSources: []
-        property var callbacks: ({})
-
-        function exec(cmd, callback) {
-            let candidate = cmd
-            while (connectedSources.indexOf(candidate) !== -1 || callbacks[candidate]) {
-                candidate += " "
-            }
-            if (callback) callbacks[candidate] = callback
-            connectSource(candidate)
-        }
-
-        onNewData: function(sourceName, data) {
-            const cb = callbacks[sourceName]
-            if (cb) {
-                cb(
-                    sourceName,
-                    data["exit code"],
-                    data["exit status"],
-                    data["stdout"] || "",
-                    data["stderr"] || ""
-                )
-                delete callbacks[sourceName]
-            }
-            disconnectSource(sourceName)
-        }
+    Components.BackendClient {
+        id: backend
     }
 
     Dialogs.FileDialog {
@@ -151,7 +114,7 @@ Controls.ScrollView {
         title: "Select VS Code state.vscdb"
         nameFilters: ["VS Code DB (state.vscdb *.vscdb)", "All files (*)"]
         onAccepted: {
-            vscodeDbField.text = configPage.localPathFromUrl(dbFileDialog.selectedFile)
+            vscodeDbField.text = backend.localPathFromUrl(dbFileDialog.selectedFile)
             configPage.unsavedChanges = true
         }
     }
@@ -160,7 +123,7 @@ Controls.ScrollView {
         id: excludedDirDialog
         title: "Exclude directory"
         onAccepted: {
-            const dirPath = configPage.localPathFromUrl(excludedDirDialog.selectedFolder)
+            const dirPath = backend.localPathFromUrl(excludedDirDialog.selectedFolder)
             if (dirPath) {
                 const existing = excludedArea.text.trim()
                 excludedArea.text = existing ? existing + "\n" + dirPath : dirPath
@@ -211,13 +174,14 @@ Controls.ScrollView {
 
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: "Visible Tabs"
+            Kirigami.FormData.label: "Visible Tabs (at least one required)"
         }
 
         Controls.CheckBox {
             id: showVscodeCheck
             text: "Show VS Code tab"
             checked: true
+            enabled: !checked || configPage.enabledTabCount > 1
             onToggled: configPage.unsavedChanges = true
         }
 
@@ -225,6 +189,7 @@ Controls.ScrollView {
             id: showFilesCheck
             text: "Show Files tab"
             checked: true
+            enabled: !checked || configPage.enabledTabCount > 1
             onToggled: configPage.unsavedChanges = true
         }
 
@@ -232,6 +197,7 @@ Controls.ScrollView {
             id: showDirsCheck
             text: "Show Folders tab"
             checked: true
+            enabled: !checked || configPage.enabledTabCount > 1
             onToggled: configPage.unsavedChanges = true
         }
 
@@ -239,6 +205,7 @@ Controls.ScrollView {
             id: showMostUsedCheck
             text: "Show Most Used tab"
             checked: true
+            enabled: !checked || configPage.enabledTabCount > 1
             onToggled: configPage.unsavedChanges = true
         }
 
@@ -246,6 +213,7 @@ Controls.ScrollView {
             id: showPinnedCheck
             text: "Show Pinned tab"
             checked: true
+            enabled: !checked || configPage.enabledTabCount > 1
             onToggled: configPage.unsavedChanges = true
         }
 
@@ -254,29 +222,42 @@ Controls.ScrollView {
             Kirigami.FormData.label: "Paths & Applications"
         }
 
-        RowLayout {
+        ColumnLayout {
             Kirigami.FormData.label: "VS Code database override:"
             Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
 
-            Controls.TextField {
-                id: vscodeDbField
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: "Empty = automatic detection"
-                onTextEdited: configPage.unsavedChanges = true
-            }
 
-            Controls.Button {
-                text: "Browse..."
-                onClicked: dbFileDialog.open()
-            }
-
-            Controls.Button {
-                text: "Clear"
-                enabled: vscodeDbField.text.length > 0
-                onClicked: {
-                    vscodeDbField.text = ""
-                    configPage.unsavedChanges = true
+                Controls.TextField {
+                    id: vscodeDbField
+                    Layout.fillWidth: true
+                    placeholderText: "Empty = automatic detection"
+                    onTextEdited: configPage.unsavedChanges = true
                 }
+
+                Controls.Button {
+                    text: "Browse…"
+                    onClicked: dbFileDialog.open()
+                }
+
+                Controls.Button {
+                    text: "Clear"
+                    enabled: vscodeDbField.text.length > 0
+                    onClicked: {
+                        vscodeDbField.text = ""
+                        configPage.vscodeDbValid = true
+                        configPage.unsavedChanges = true
+                    }
+                }
+            }
+
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                type: Kirigami.MessageType.Warning
+                visible: vscodeDbField.text.trim().length > 0 && !configPage.vscodeDbValid
+                text: "The configured state.vscdb file was not found on disk."
             }
         }
 
@@ -284,7 +265,7 @@ Controls.ScrollView {
             id: terminalField
             Kirigami.FormData.label: "Preferred terminal:"
             Layout.fillWidth: true
-            placeholderText: "Empty = automatic detection (konsole, kitty, ...)"
+            placeholderText: "Empty = automatic detection (konsole, kitty, …)"
             onTextEdited: configPage.unsavedChanges = true
         }
 
@@ -301,7 +282,7 @@ Controls.ScrollView {
             }
 
             Controls.Button {
-                text: "Add directory..."
+                text: "Add directory…"
                 icon.name: "folder-new"
                 onClicked: excludedDirDialog.open()
             }
@@ -314,34 +295,29 @@ Controls.ScrollView {
 
             Controls.Button {
                 text: "Open config.json"
+                icon.name: "document-edit"
                 enabled: configPage.configFilePath.length > 0
-                onClicked: configPage.runHelper(
-                    "--open " + configPage.shQuote(configPage.configFilePath) + " --app default",
+                onClicked: backend.runRaw(
+                    "--open " + backend.shQuote(configPage.configFilePath) + " --app default",
                     null
                 )
             }
 
             Controls.Button {
                 text: "Open apps.json"
+                icon.name: "document-edit"
                 enabled: configPage.appsFilePath.length > 0
-                onClicked: configPage.runHelper(
-                    "--open " + configPage.shQuote(configPage.appsFilePath) + " --app default",
+                onClicked: backend.runRaw(
+                    "--open " + backend.shQuote(configPage.appsFilePath) + " --app default",
                     null
                 )
-            }
-
-            Controls.Button {
-                text: "Save"
-                icon.name: "document-save"
-                enabled: configPage.unsavedChanges
-                onClicked: configPage.saveConfig()
             }
         }
 
         Controls.Label {
             visible: configPage.statusMessage.length > 0
             text: configPage.statusMessage
-            opacity: 0.8
+            opacity: 0.85
         }
     }
 }
