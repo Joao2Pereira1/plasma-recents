@@ -7,21 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Development continues on the next release.
+## [0.9.0] - 2026-12-12
 
 ### Added
 
-* Curated Pinned tab for local files, with file selection, context-menu actions, drag-and-drop import/export, and manual ordering.
-* Independent persistent storage for pinned files and configurable visibility for the Pinned tab.
-* Drag recent files from the Files tab to compatible applications using local file URLs.
-* Keep the plasmoid popup open during outgoing file drags and label the drag handle clearly.
-* Drag recent folders as temporary ZIP archives, excluding hidden content, common generated/dependency directories, and symbolic links.
+* `Copy Content` context menu action for files (`--copy-content`), validating existence, UTF-8 text encoding, and a 5 MB safety limit.
+* `Copy File List` context menu action for folders (`--copy-folder-files`), copying direct non-hidden file names as a single space-separated line (`file1.txt file2.txt`).
+* Unit and CLI tests for clipboard content and folder file list actions (`tests/test_copy_path.py`, `tests/test_main_cli.py`).
 
-### Improved
+### Fixed
 
-* Restore outgoing file dragging from the Files tab and make the favorite marker easier to distinguish.
-* Clarify the Pinned add action and shorten the VS Code open action label.
-* Expose the existing General settings page in the plasmoid configuration dialog.
+* Block Pinned item reordering (up/down buttons and internal drag-and-drop) while a search query is active, showing a clear banner and status warning that clears automatically when search is emptied.
+
+## [0.8.0] - 2026-12-11
+
+### Added
+
+* Modular QML architecture (`BackendClient.qml`, `RecentItemDelegate.qml`, `ItemMenus.qml`, `PinnedDropArea.qml`, and `itemUtils.js`).
+* Centralized backend storage helpers (`utils/storage.py`) with XDG path resolution, atomic JSON writes (`flush`, `fsync`, `os.replace`), and safe absolute path validation.
+* Dedicated `pinned_store.py` module and domain-based CLI dispatchers in `main.py`.
+* Empty-state placeholders (`Kirigami.PlaceholderMessage`) across all tabs and expanded `pytest` coverage (`tests/test_storage.py`, `tests/test_pinned_store.py`, `tests/test_drag_export.py`).
+* Architecture documentation (`docs/ARCHITECTURE.md`) and sanitized payload example (`docs/payload_example.json`).
+
+### Fixed
+
+* Scoped keyboard shortcuts (`Ctrl+F`, `↑`/`↓`, `Enter`, `Shift+Enter`, `Ctrl+1..5`, `F5`, `Escape`) to `fullRepresentation` with automatic search focus on open.
+* Improved visual contrast and distinction of favorited items (gold left accent bar, `★` indicator, and highlighted star button).
+* Removed obsolete `config.xml` and sanitized `src/contents/scripts/` of personal example files.
+
+## [0.7.0] - 2026-12-05
+
+### Added
+
+* Curated **Pinned** tab for local files and folders, with file/folder picker dialogs, context-menu actions, drag-and-drop import/export, and manual ordering (drag or move up/down).
+* Independent persistent storage (`pinned.json`) and configurable visibility (`show_pinned_tab`).
+* Outgoing file drag (`text/uri-list`) from the Files and Pinned tabs while keeping the popup open.
+* Temporary ZIP archive export (`ZIP & Drag`) for recent folders, excluding hidden items, common generated/dependency directories, and symbolic links, with 24-hour retention after accepted drops.
+* Quick keyboard navigation and relative item details.
+
+### Fixed
+
+* Restored outgoing file dragging from the Files tab and exposed the General settings page in `contents/config/config.qml`.
+
+## [0.6.0] - 2026-11-24
+
+### Added
+
+* Persistent configuration (`config.json` via `config_loader.py`) and Plasma 6 settings page (`configGeneral.qml`).
+* Persistent usage history and favorites (`history.json` via `history.py`), relative XBEL timestamps, and **Most Used** tab ranked by frecency.
+* Automatic terminal detection and CLI editor launch support (`terminal.py`, `--open-terminal`).
+* MIME-type and directory filtering plus usage-based sorting in the **Open With** menu (`open_with_app.py`).
+* VS Code database discovery cache with 1-hour TTL and `--force-refresh` (`database_locator.py`).
+* Popup pin button (`Keep popup open`), `Escape` shortcut, right-click context menu, `--open-folder`, and responsive popup/settings layouts.
+* Initial `pytest` suite covering parsers, blacklist, config, history, terminal, and `open_path`.
+
+### Fixed
+
+* Persisted `--add-app` entries in `apps.json`, preserved invalid JSON configs on read, validated item existence before opening, and copied SQLite `-wal`/`-shm` sidecars.
+* Avoided accessing `tabBar` before `fullRepresentation` finished loading and respected all XDG base directories.
 
 ## [0.5.0-beta] - 2026-08-25
 
