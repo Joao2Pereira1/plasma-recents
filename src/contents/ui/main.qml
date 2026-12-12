@@ -791,6 +791,7 @@ PlasmoidItem {
         }
 
         Component.onCompleted: {
+            menus.popupHost = fullRoot
             if (visible) {
                 Qt.callLater(function() { searchField.forceActiveFocus() })
             }

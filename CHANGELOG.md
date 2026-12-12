@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-12
+
+### Fixed
+
+* Anchor `Open With`, context, and `Add` popup menus to the `fullRepresentation` host with mapped coordinates so `Open With` opens directly below the clicked button or at the right-click position instead of above the popup.
+
 ## [0.9.0] - 2026-12-12
 
 ### Added

@@ -15,6 +15,10 @@ Item {
     property string appsConfigPath: ""
     property int currentTabIndex: 0
     property string selectedOpenWithPath: ""
+    property Item popupHost: null
+    property Item contextAnchorItem: null
+    property real contextAnchorX: 0
+    property real contextAnchorY: 0
 
     property string contextItemPath: ""
     property string contextItemName: ""
@@ -41,27 +45,47 @@ Item {
     signal addPinnedFolderSelected(string folderUrl)
     signal selectionDialogStateChanged(bool isOpen)
 
+    function _popupAt(menu, anchorItem, localX, localY) {
+        if (menus.popupHost && menu.parent !== menus.popupHost) {
+            menu.parent = menus.popupHost
+        }
+        if (anchorItem && menus.popupHost) {
+            const pos = anchorItem.mapToItem(menus.popupHost, localX, localY)
+            menu.popup(pos.x, pos.y)
+        } else if (anchorItem) {
+            menu.popup(anchorItem, localX, localY)
+        } else {
+            menu.popup()
+        }
+    }
+
     function popupOpenWith(anchorItem) {
         if (anchorItem) {
-            openWithMenu.popup(anchorItem, 0, anchorItem.height)
+            _popupAt(openWithMenu, anchorItem, 0, anchorItem.height)
+        } else if (menus.contextAnchorItem) {
+            _popupAt(
+                openWithMenu,
+                menus.contextAnchorItem,
+                menus.contextAnchorX,
+                menus.contextAnchorY
+            )
         } else {
-            openWithMenu.popup()
+            _popupAt(openWithMenu, null, 0, 0)
         }
     }
 
     function popupContext(parentItem, xPos, yPos) {
-        if (parentItem) {
-            itemContextMenu.popup(parentItem, xPos, yPos)
-        } else {
-            itemContextMenu.popup()
-        }
+        menus.contextAnchorItem = parentItem || null
+        menus.contextAnchorX = Number(xPos || 0)
+        menus.contextAnchorY = Number(yPos || 0)
+        _popupAt(itemContextMenu, parentItem, menus.contextAnchorX, menus.contextAnchorY)
     }
 
     function popupAddPinned(anchorItem) {
         if (anchorItem) {
-            addPinnedMenu.popup(anchorItem, 0, anchorItem.height)
+            _popupAt(addPinnedMenu, anchorItem, 0, anchorItem.height)
         } else {
-            addPinnedMenu.popup()
+            _popupAt(addPinnedMenu, null, 0, 0)
         }
     }
 
