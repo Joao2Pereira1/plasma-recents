@@ -64,7 +64,7 @@ def normalize_local_path(path: str) -> str:
 
 
 def choose_preferred_path(existing_path: str, candidate_path: str) -> str:
-    """Choose the cleaner display path when two paths share a symlink target."""
+    """Choose the cleaner display path when two paths share one target."""
     if existing_path == candidate_path:
         return existing_path
 

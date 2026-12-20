@@ -50,6 +50,21 @@ def normalize_excluded_extensions(raw_extensions: Any) -> list[str]:
     return normalized
 
 
+def is_extension_excluded(
+    target_path: str,
+    excluded_extensions: list[str] | None = None,
+) -> bool:
+    """Return True if a non-directory path matches an excluded extension."""
+    if not target_path or not excluded_extensions:
+        return False
+    normalized = _normalize_path(target_path)
+    if os.path.isdir(normalized):
+        return False
+    ext_set = set(normalize_excluded_extensions(excluded_extensions))
+    suffix = Path(normalized).suffix.lower()
+    return bool(suffix and suffix in ext_set)
+
+
 def is_path_blacklisted(
     target_path: str,
     excluded_directories: list[str] | None = None,
@@ -78,10 +93,7 @@ def is_path_blacklisted(
             ):
                 return True
 
-    if excluded_extensions and not os.path.isdir(normalized):
-        ext_set = set(normalize_excluded_extensions(excluded_extensions))
-        suffix = Path(normalized).suffix.lower()
-        if suffix and suffix in ext_set:
-            return True
+    if is_extension_excluded(normalized, excluded_extensions):
+        return True
 
     return False

@@ -9,16 +9,18 @@ JSON containing `entries` with `fileUri`, `folderUri`, or
 """
 
 import json
-import shutil
-import sqlite3
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
+import sqlite3
 from typing import Any
 from urllib.parse import unquote, urlparse
 
 from logger import log
-from utils.blacklist import is_path_blacklisted
+from utils.blacklist import is_extension_excluded, is_path_blacklisted
+from utils.storage import (
+    choose_preferred_path,
+    normalize_local_path,
+    safe_sqlite_copy,
+)
 from vscode_logic.database_locator import db_candidates
 
 RECENT_KEY_QUERY = """
@@ -85,6 +87,7 @@ def item_from_entry(
     entry: Any,
     source: str,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Convert one VS Code recent entry into a normalized item dict."""
     if not isinstance(entry, dict):
@@ -107,7 +110,9 @@ def item_from_entry(
         return None
 
     expanded = str(Path(path).expanduser())
-    if is_path_blacklisted(expanded, excluded_directories):
+    if is_path_blacklisted(expanded, excluded_directories) or (
+        kind == "file" and is_extension_excluded(expanded, excluded_extensions)
+    ):
         log.info(
             f"Skipping blacklisted path extracted from {source}: "
             f"'{expanded}'"
@@ -135,6 +140,7 @@ def extract_items_from_json(
     raw_json: str,
     source: str,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Extract recent file, folder, and workspace items from VS Code JSON."""
     try:
@@ -151,48 +157,26 @@ def extract_items_from_json(
 
     items: list[dict[str, Any]] = []
     for entry in entries:
-        item = item_from_entry(entry, source, excluded_directories)
+        item = item_from_entry(
+            entry, source, excluded_directories, excluded_extensions
+        )
         if item:
             items.append(item)
     return items
-
-
-@contextmanager
-def _safe_connection(db_path: Path):
-    """Copy state.vscdb (and WAL/SHM siblings) to temp dir and connect."""
-    with tempfile.TemporaryDirectory(prefix="vscode-recents-") as td:
-        copied = Path(td) / "state.vscdb"
-        try:
-            shutil.copyfile(db_path, copied)
-            for suffix in ("-wal", "-shm"):
-                sidecar = Path(f"{db_path}{suffix}")
-                if sidecar.is_file():
-                    shutil.copyfile(sidecar, Path(f"{copied}{suffix}"))
-        except OSError as exc:
-            log.error(
-                f"Failed to create temporary copy of database "
-                f"'{db_path}': {exc}"
-            )
-            raise
-
-        conn = sqlite3.connect(copied)
-        try:
-            yield conn
-        finally:
-            conn.close()
 
 
 def read_state_db(
     db_path: Path,
     source: str,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Read the VS Code Open Recent key from one state DB safely via copy."""
     if not db_path.exists():
         return []
 
     try:
-        with _safe_connection(db_path) as conn:
+        with safe_sqlite_copy(db_path, prefix="vscode-recents-") as conn:
             rows = conn.execute(RECENT_KEY_QUERY).fetchall()
     except sqlite3.OperationalError as exc:
         log.error(
@@ -207,6 +191,7 @@ def read_state_db(
                 decode_value(value),
                 source,
                 excluded_directories,
+                excluded_extensions,
             )
         )
     return items
@@ -229,7 +214,7 @@ def inspect_databases() -> dict[str, Any]:
 
         try:
             entry["sizeBytes"] = db_path.stat().st_size
-            with _safe_connection(db_path) as conn:
+            with safe_sqlite_copy(db_path, prefix="vscode-recents-") as conn:
                 all_history_rows = conn.execute(
                     """
                     SELECT key, length(value)
@@ -258,15 +243,23 @@ def inspect_databases() -> dict[str, Any]:
 
 
 def dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Remove items with a duplicate path, keeping the first occurrence."""
-    seen: set[str] = set()
+    """Deduplicate items by canonical path, resolving symlinks cleanly."""
+    seen: dict[str, dict[str, Any]] = {}
     out: list[dict[str, Any]] = []
     for item in items:
-        key = item["path"]
-        if key in seen:
+        key = normalize_local_path(item["path"])
+        existing = seen.get(key)
+        if existing is not None:
+            preferred = choose_preferred_path(existing["path"], item["path"])
+            if preferred != existing["path"]:
+                old_name = Path(existing["path"]).name
+                existing["path"] = preferred
+                if existing["name"] == old_name:
+                    existing["name"] = Path(preferred).name or preferred
             continue
-        seen.add(key)
-        out.append(item)
+        copy_item = dict(item)
+        seen[key] = copy_item
+        out.append(copy_item)
     return out
 
 
@@ -275,6 +268,7 @@ def find_recent(
     include_missing: bool,
     db_override: str | None = None,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
     force_refresh: bool = False,
 ) -> dict[str, Any]:
     """Find recent files and folders from detected VS Code databases."""
@@ -317,7 +311,9 @@ def find_recent(
             continue
 
         try:
-            found = read_state_db(db_path, source, excluded_directories)
+            found = read_state_db(
+                db_path, source, excluded_directories, excluded_extensions
+            )
             checked_entry["openRecentItemsFound"] = len(found)
         except (OSError, sqlite3.Error) as exc:
             log.warning(
@@ -350,6 +346,7 @@ def fetch_vscode_items(
     include_missing: bool = False,
     db_override: str | None = None,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
     force_refresh: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Fetch VS Code items alongside any errors encountered."""
@@ -359,6 +356,7 @@ def fetch_vscode_items(
             include_missing=include_missing,
             db_override=db_override,
             excluded_directories=excluded_directories,
+            excluded_extensions=excluded_extensions,
             force_refresh=force_refresh,
         )
     except (OSError, sqlite3.Error, ValueError) as exc:
@@ -384,11 +382,13 @@ def get_vscode_items(
     include_missing: bool = False,
     db_override: str | None = None,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     items, _errors = fetch_vscode_items(
         limit=limit,
         include_missing=include_missing,
         db_override=db_override,
         excluded_directories=excluded_directories,
+        excluded_extensions=excluded_extensions,
     )
     return items

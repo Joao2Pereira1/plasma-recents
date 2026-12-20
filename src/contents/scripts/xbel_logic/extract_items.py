@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 
-"""Extracts recently opened files and directories from KDE's XBEL history."""
+"""Extracts recently opened files and folders from KDE XBEL & KActivities."""
 
-import os
-import xml.etree.ElementTree as ET
 from datetime import datetime
+import os
 from typing import Any
 from urllib.parse import unquote, urlparse
+import xml.etree.ElementTree as ET
 
 from logger import log
-from utils.blacklist import is_path_blacklisted
-from utils.storage import xdg_data_home
+from utils.blacklist import is_extension_excluded, is_path_blacklisted
+from utils.storage import (
+    choose_preferred_path,
+    normalize_local_path,
+    xdg_data_home,
+)
+from xbel_logic.kactivities import get_kactivity_recent_items
 
 MIME_TAG = "{http://www.freedesktop.org/standards/shared-mime-info}mime-type"
 
@@ -41,64 +46,65 @@ def _is_directory_bookmark(bookmark: ET.Element, href: str) -> bool:
     return False
 
 
-def _append_dir_item(
-    dir_path: str,
-    timestamp: int,
-    exists: bool,
-    limit: int,
-    seen_dirs: set[str],
-    recent_dirs: list[dict[str, Any]],
-    excluded_directories: list[str] | None,
+def _merge_item(
+    buckets: dict[str, dict[str, Any]],
+    item: dict[str, Any],
+    order_rank: int,
 ) -> None:
-    if (
-        dir_path in seen_dirs
-        or len(recent_dirs) >= limit
-        or is_path_blacklisted(dir_path, excluded_directories)
-    ):
+    """Merge an item into canonical-path buckets, deduplicating symlinks."""
+    canonical = normalize_local_path(item["path"])
+    existing = buckets.get(canonical)
+    if existing is None:
+        entry = dict(item)
+        entry["_rank"] = order_rank
+        buckets[canonical] = entry
         return
-    seen_dirs.add(dir_path)
-    recent_dirs.append(
-        {
-            "name": os.path.basename(dir_path) or dir_path,
-            "path": dir_path,
-            "exists": exists,
-            "timestamp": timestamp,
-        }
+
+    preferred_path = choose_preferred_path(existing["path"], item["path"])
+    existing["path"] = preferred_path
+    existing["name"] = os.path.basename(preferred_path) or preferred_path
+    existing["exists"] = bool(existing["exists"] or item["exists"])
+    if item["timestamp"] > existing["timestamp"]:
+        existing["timestamp"] = item["timestamp"]
+
+
+def _finalize_bucket(
+    buckets: dict[str, dict[str, Any]], limit: int
+) -> list[dict[str, Any]]:
+    ordered = sorted(
+        buckets.values(),
+        key=lambda entry: (-int(entry["timestamp"]), int(entry["_rank"])),
     )
+    results: list[dict[str, Any]] = []
+    for entry in ordered[:limit]:
+        clean = {k: v for k, v in entry.items() if k != "_rank"}
+        results.append(clean)
+    return results
 
 
-def get_xbel_recent_items(
-    limit: int,
-    include_missing: bool = False,
-    excluded_directories: list[str] | None = None,
+def _read_xbel_candidates(
+    include_missing: bool,
+    excluded_directories: list[str] | None,
+    excluded_extensions: list[str] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Extract recently opened files and directories from KDE's XBEL history.
-
-    Args:
-        limit: Maximum number of items to return for each category.
-        include_missing: Include entries whose paths no longer exist on disk.
-        excluded_directories: Extra directory paths excluded by user config.
-
-    Returns:
-        Two lists (recent_files, recent_dirs) of normalized item dicts.
-    """
     xbel_path = _resolve_xbel_path()
-    recent_files: list[dict[str, Any]] = []
-    recent_dirs: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
+    dirs: list[dict[str, Any]] = []
 
     if not os.path.exists(xbel_path):
-        return recent_files, recent_dirs
+        return files, dirs
 
     try:
         tree = ET.parse(xbel_path)
         bookmarks = tree.getroot().findall("bookmark")
-        # XBEL stores oldest entries first; reverse to inspect newest first.
-        bookmarks.reverse()
+        # Sort by timestamp descending; break ties with later XML position.
+        indexed = [
+            (_parse_bookmark_timestamp(bm), idx, bm)
+            for idx, bm in enumerate(bookmarks)
+        ]
+        indexed.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
-        seen_files: set[str] = set()
-        seen_dirs: set[str] = set()
-
-        for bookmark in bookmarks:
+        for timestamp, _idx, bookmark in indexed:
             href = bookmark.get("href")
             if not href or not href.startswith("file://"):
                 continue
@@ -107,18 +113,13 @@ def get_xbel_recent_items(
             if not absolute_path:
                 continue
 
-            timestamp = _parse_bookmark_timestamp(bookmark)
-
             if os.path.isfile(absolute_path):
-                if (
-                    absolute_path not in seen_files
-                    and len(recent_files) < limit
-                    and not is_path_blacklisted(
-                        absolute_path, excluded_directories
-                    )
+                if not is_path_blacklisted(
+                    absolute_path, excluded_directories
+                ) and not is_extension_excluded(
+                    absolute_path, excluded_extensions
                 ):
-                    seen_files.add(absolute_path)
-                    recent_files.append(
+                    files.append(
                         {
                             "name": os.path.basename(absolute_path),
                             "path": absolute_path,
@@ -126,48 +127,56 @@ def get_xbel_recent_items(
                             "timestamp": timestamp,
                         }
                     )
-
                 parent_dir = os.path.dirname(absolute_path)
-                if os.path.isdir(parent_dir):
-                    _append_dir_item(
-                        parent_dir,
-                        timestamp,
-                        True,
-                        limit,
-                        seen_dirs,
-                        recent_dirs,
-                        excluded_directories,
+                if os.path.isdir(parent_dir) and not is_path_blacklisted(
+                    parent_dir, excluded_directories
+                ):
+                    dirs.append(
+                        {
+                            "name": os.path.basename(parent_dir) or parent_dir,
+                            "path": parent_dir,
+                            "exists": True,
+                            "timestamp": timestamp,
+                        }
                     )
             elif os.path.isdir(absolute_path):
-                _append_dir_item(
-                    absolute_path,
-                    timestamp,
-                    True,
-                    limit,
-                    seen_dirs,
-                    recent_dirs,
-                    excluded_directories,
-                )
+                if not is_path_blacklisted(
+                    absolute_path, excluded_directories
+                ):
+                    dirs.append(
+                        {
+                            "name": (
+                                os.path.basename(absolute_path)
+                                or absolute_path
+                            ),
+                            "path": absolute_path,
+                            "exists": True,
+                            "timestamp": timestamp,
+                        }
+                    )
             elif include_missing:
                 if _is_directory_bookmark(bookmark, href):
-                    _append_dir_item(
-                        absolute_path.rstrip("/") or "/",
-                        timestamp,
-                        False,
-                        limit,
-                        seen_dirs,
-                        recent_dirs,
-                        excluded_directories,
-                    )
-                elif (
-                    absolute_path not in seen_files
-                    and len(recent_files) < limit
-                    and not is_path_blacklisted(
-                        absolute_path, excluded_directories
-                    )
+                    cleaned_dir = absolute_path.rstrip("/") or "/"
+                    if not is_path_blacklisted(
+                        cleaned_dir, excluded_directories
+                    ):
+                        dirs.append(
+                            {
+                                "name": (
+                                    os.path.basename(cleaned_dir)
+                                    or cleaned_dir
+                                ),
+                                "path": cleaned_dir,
+                                "exists": False,
+                                "timestamp": timestamp,
+                            }
+                        )
+                elif not is_path_blacklisted(
+                    absolute_path, excluded_directories
+                ) and not is_extension_excluded(
+                    absolute_path, excluded_extensions
                 ):
-                    seen_files.add(absolute_path)
-                    recent_files.append(
+                    files.append(
                         {
                             "name": os.path.basename(absolute_path),
                             "path": absolute_path,
@@ -177,8 +186,40 @@ def get_xbel_recent_items(
                     )
             else:
                 log.warning(f"Skipping unavailable path: {absolute_path}")
-
     except (ET.ParseError, OSError) as exc:
         log.warning(f"Failed to parse XBEL file: {exc}")
 
-    return recent_files, recent_dirs
+    return files, dirs
+
+
+def get_xbel_recent_items(
+    limit: int,
+    include_missing: bool = False,
+    excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Extract and merge recent files and folders from XBEL & KActivities."""
+    xbel_files, xbel_dirs = _read_xbel_candidates(
+        include_missing=include_missing,
+        excluded_directories=excluded_directories,
+        excluded_extensions=excluded_extensions,
+    )
+    kact_files, kact_dirs = get_kactivity_recent_items(
+        limit=limit,
+        include_missing=include_missing,
+        excluded_directories=excluded_directories,
+        excluded_extensions=excluded_extensions,
+    )
+
+    file_buckets: dict[str, dict[str, Any]] = {}
+    dir_buckets: dict[str, dict[str, Any]] = {}
+
+    for rank, item in enumerate([*xbel_files, *kact_files]):
+        _merge_item(file_buckets, item, rank)
+    for rank, item in enumerate([*xbel_dirs, *kact_dirs]):
+        _merge_item(dir_buckets, item, rank)
+
+    return (
+        _finalize_bucket(file_buckets, limit),
+        _finalize_bucket(dir_buckets, limit),
+    )
