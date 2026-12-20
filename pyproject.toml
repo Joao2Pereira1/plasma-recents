@@ -1,0 +1,32 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 79
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S"]
+ignore = [
+    "S110",  # intentional best-effort cleanup/fallback guards
+    "S112",  # intentional skip-unreadable-entry loops
+    "S404",  # subprocess import is intentional (no shell=True)
+    "S603",  # subprocess calls use validated argument lists without shell
+    "S607",  # standard Linux CLI tools resolved via PATH
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["S101", "S108", "E501"]
+"src/contents/scripts/utils/blacklist.py" = ["S108"]
+"src/contents/scripts/xbel_logic/extract_items.py" = ["S314"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src/contents/scripts"
+ignore_missing_imports = true
+warn_unused_ignores = true
+
+[tool.bandit]
+targets = ["src/contents/scripts"]
+skips = ["B108", "B110", "B112", "B314", "B404", "B405", "B603", "B607"]
