@@ -127,6 +127,127 @@ GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
     "xdg-open": ("Default System Handler", None),
 }
 
+CODE_EDITOR_MIME_TYPES: list[str] = [
+    "text/*",
+    "application/json",
+    "application/xml",
+    "application/javascript",
+    "application/x-shellscript",
+    "application/toml",
+    "application/x-yaml",
+    "application/x-code-workspace",
+]
+
+IMAGE_VIEWER_MIME_TYPES: list[str] = ["image/*"]
+MEDIA_PLAYER_MIME_TYPES: list[str] = ["video/*", "audio/*"]
+AUDIO_PLAYER_MIME_TYPES: list[str] = ["audio/*"]
+PDF_VIEWER_MIME_TYPES: list[str] = [
+    "application/pdf",
+    "application/postscript",
+    "application/epub+zip",
+]
+ARCHIVE_MANAGER_MIME_TYPES: list[str] = [
+    "application/zip",
+    "application/x-tar",
+    "application/gzip",
+    "application/x-7z-compressed",
+    "application/vnd.rar",
+    "application/x-xz",
+    "application/x-bzip2",
+]
+FILE_MANAGER_MIME_TYPES: list[str] = ["inode/directory"]
+
+_CODE_EDITOR_EXES = {
+    "code",
+    "code-insiders",
+    "code-oss",
+    "codium",
+    "vscodium",
+    "subl",
+    "zed",
+    "kate",
+    "kwrite",
+    "micro",
+    "nano",
+    "vim",
+    "nvim",
+    "gedit",
+    "geany",
+    "emacs",
+    "atom",
+    "pycharm",
+    "clion",
+    "idea",
+    "android-studio",
+    "qtcreator",
+    "gnome-text-editor",
+    "featherpad",
+    "leafpad",
+    "xed",
+    "marktext",
+    "obsidian",
+    "typora",
+    "meld",
+}
+_IMAGE_VIEWER_EXES = {
+    "gimp",
+    "inkscape",
+    "krita",
+    "gwenview",
+    "eog",
+    "feh",
+    "shotwell",
+    "digikam",
+}
+_MEDIA_PLAYER_EXES = {"vlc", "mpv", "mplayer", "kdenlive", "shotcut"}
+_AUDIO_PLAYER_EXES = {
+    "audacious",
+    "audacity",
+    "clementine",
+    "rhythmbox",
+    "elisa",
+}
+_PDF_VIEWER_EXES = {"okular", "evince", "xpdf", "zathura"}
+_ARCHIVE_EXES = {"ark", "file-roller", "xarchiver", "engrampa", "peazip"}
+_FILE_MANAGER_EXES = {
+    "dolphin",
+    "nemo",
+    "nautilus",
+    "thunar",
+    "pcmanfm",
+    "pcmanfm-qt",
+    "krusader",
+    "ranger",
+    "nnn",
+    "spacefm",
+    "caja",
+}
+
+
+def _default_mimes_for_command(command: str) -> list[str] | None:
+    try:
+        parts = shlex.split(command.strip())
+    except ValueError:
+        return None
+    if not parts:
+        return None
+    exe = Path(parts[0]).name.lower()
+    if exe in _CODE_EDITOR_EXES:
+        return list(CODE_EDITOR_MIME_TYPES)
+    if exe in _IMAGE_VIEWER_EXES:
+        return list(IMAGE_VIEWER_MIME_TYPES)
+    if exe in _MEDIA_PLAYER_EXES:
+        return list(MEDIA_PLAYER_MIME_TYPES)
+    if exe in _AUDIO_PLAYER_EXES:
+        return list(AUDIO_PLAYER_MIME_TYPES)
+    if exe in _PDF_VIEWER_EXES:
+        return list(PDF_VIEWER_MIME_TYPES)
+    if exe in _ARCHIVE_EXES:
+        return list(ARCHIVE_MANAGER_MIME_TYPES)
+    if exe in _FILE_MANAGER_EXES:
+        return list(FILE_MANAGER_MIME_TYPES)
+    return None
+
 
 # Return the path to the widget's apps.json file, creating its parent dir.
 def apps_config_path() -> Path:
@@ -145,18 +266,13 @@ def default_open_with_apps() -> list[dict[str, Any]]:
         {
             "name": "Kate",
             "command": "/usr/bin/kate",
-            "mime_types": [
-                "text/*",
-                "application/json",
-                "application/xml",
-                "application/x-shellscript",
-            ],
+            "mime_types": list(CODE_EDITOR_MIME_TYPES),
         },
         {
             "name": "VSCode",
             "command": "/usr/bin/code -r",
             "supports_directories": True,
-            "mime_types": ["text/*", "application/*"],
+            "mime_types": list(CODE_EDITOR_MIME_TYPES),
         },
     ]
 
@@ -288,10 +404,24 @@ def get_mime_type(path: str) -> str | None:
     return EXTRA_MIME_TYPES.get(Path(path).suffix.lower())
 
 
+def _effective_mime_types(app: dict[str, Any]) -> list[str] | None:
+    mime_types = app.get("mime_types")
+    command = str(app.get("command", ""))
+    if isinstance(mime_types, list) and mime_types:
+        # Narrow legacy VS Code default ["text/*", "application/*"] so it no
+        # longer matches PDFs, archives, or Office documents.
+        if mime_types == ["text/*", "application/*"]:
+            inferred = _default_mimes_for_command(command)
+            if inferred:
+                return inferred
+        return mime_types
+    return _default_mimes_for_command(command)
+
+
 def supports_mime_type(app: dict[str, Any], mime_type: str | None) -> bool:
     """Return True if an app entry supports the given MIME type."""
-    mime_types = app.get("mime_types")
-    if not isinstance(mime_types, list) or not mime_types:
+    mime_types = _effective_mime_types(app)
+    if not mime_types:
         return True
     if "*/*" in mime_types:
         return True
@@ -313,13 +443,13 @@ def app_supports_path(app: dict[str, Any], target_path: Path) -> bool:
     if target_path.is_dir():
         if "supports_directories" in app:
             return bool(app["supports_directories"])
-        mime_types = app.get("mime_types")
-        if isinstance(mime_types, list) and mime_types:
+        mime_types = _effective_mime_types(app)
+        if mime_types:
             return "*/*" in mime_types or "inode/directory" in mime_types
         return True
 
-    mime_types = app.get("mime_types")
-    if not isinstance(mime_types, list) or not mime_types:
+    mime_types = _effective_mime_types(app)
+    if not mime_types:
         if app.get("supports_directories") is True and "mime_types" not in app:
             return False
         return True
@@ -432,10 +562,11 @@ def open_containing_folder(path: str) -> dict[str, Any]:
 
 def _parse_desktop_file(
     desktop_path: Path, custom_name: str | None
-) -> tuple[str, str, bool]:
+) -> tuple[str, str, bool, list[str]]:
     exec_line = ""
     desktop_name = ""
     is_terminal = False
+    mime_types: list[str] = []
     in_desktop_entry = False
 
     with open(desktop_path, "r", encoding="utf-8") as handle:
@@ -452,6 +583,11 @@ def _parse_desktop_file(
                 desktop_name = line[5:].strip()
             elif line.startswith("Terminal="):
                 is_terminal = line[9:].strip().lower() == "true"
+            elif line.startswith("MimeType=") and not mime_types:
+                raw_mimes = line[9:].strip()
+                mime_types = [
+                    m.strip() for m in raw_mimes.split(";") if m.strip()
+                ]
 
     if not exec_line:
         raise ValueError("Invalid .desktop file: Exec line missing.")
@@ -479,7 +615,9 @@ def _parse_desktop_file(
         or desktop_name
         or display_name_from_executable(Path(resolved_exe))
     )
-    return app_name, command_str, is_terminal
+    if not mime_types:
+        mime_types = _default_mimes_for_command(command_str) or []
+    return app_name, command_str, is_terminal, mime_types
 
 
 def add_open_with_app(
@@ -503,10 +641,11 @@ def add_open_with_app(
     )
 
     is_terminal = False
+    mime_types: list[str] = []
     if executable_path.suffix == ".desktop":
         try:
-            app_name, final_command, is_terminal = _parse_desktop_file(
-                executable_path, custom_name
+            app_name, final_command, is_terminal, mime_types = (
+                _parse_desktop_file(executable_path, custom_name)
             )
         except (OSError, ValueError) as exc:
             msg = f"Failed to parse .desktop file: {exc}"
@@ -524,6 +663,7 @@ def add_open_with_app(
         final_command = command_from_executable(executable_path)
         app_name = custom_name or display_name_from_executable(executable_path)
         is_terminal = is_terminal_app(None, [str(executable_path)])
+        mime_types = _default_mimes_for_command(final_command) or []
 
     ensure_apps_config()
     apps = read_open_with_apps() or default_open_with_apps()
@@ -541,6 +681,10 @@ def add_open_with_app(
     entry: dict[str, Any] = {"name": app_name, "command": final_command}
     if is_terminal:
         entry["terminal"] = True
+    if mime_types:
+        entry["mime_types"] = mime_types
+        if "inode/directory" in mime_types:
+            entry["supports_directories"] = True
     apps.append(entry)
     write_open_with_apps(apps)
 
