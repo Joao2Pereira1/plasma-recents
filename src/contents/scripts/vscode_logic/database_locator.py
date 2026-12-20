@@ -20,7 +20,6 @@ from utils.storage import (
     read_json_file,
     widget_cache_dir,
     write_json_atomic,
-    xdg_cache_home,
     xdg_config_home,
     xdg_data_home,
 )
