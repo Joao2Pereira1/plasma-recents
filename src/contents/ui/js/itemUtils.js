@@ -40,6 +40,60 @@ const PROJECT_PALETTE = [
     "#5c7cfa"
 ]
 
+// Extensible synonym tables (PT + EN) for structured search filters.
+const TYPE_FILTER_ALIASES = {
+    pdf: "pdf",
+    image: "image",
+    images: "image",
+    img: "image",
+    imagem: "image",
+    imagens: "image",
+    code: "code",
+    codigo: "code",
+    dev: "code",
+    document: "document",
+    documents: "document",
+    doc: "document",
+    docs: "document",
+    documento: "document",
+    documentos: "document",
+    video: "video",
+    videos: "video",
+    audio: "audio",
+    musica: "audio",
+    music: "audio",
+    archive: "archive",
+    archives: "archive",
+    arquivo: "archive",
+    arquivos: "archive",
+    zip: "archive",
+    folder: "folder",
+    folders: "folder",
+    dir: "folder",
+    pasta: "folder",
+    pastas: "folder",
+    workspace: "workspace",
+    file: "file",
+    ficheiro: "file"
+}
+
+const TIME_FILTER_ALIASES = {
+    "1h": "1h",
+    hour: "1h",
+    hora: "1h",
+    today: "today",
+    hoje: "today",
+    "24h": "today",
+    yesterday: "yesterday",
+    ontem: "yesterday",
+    week: "7d",
+    semana: "7d",
+    "7d": "7d",
+    month: "30d",
+    mes: "30d",
+    "30d": "30d"
+}
+
 function normalizedKind(kind) {
     return String(kind || "").toLowerCase().trim()
 }
@@ -50,6 +104,13 @@ function isFolderKind(kind) {
         || value === "project"
         || value === "pasta"
         || value === "projeto"
+}
+
+function stripDiacritics(value) {
+    return String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
 }
 
 function fileExtension(path) {
@@ -146,6 +207,57 @@ function projectAccentColor(path) {
     return PROJECT_PALETTE[hash % PROJECT_PALETTE.length]
 }
 
+function dueDateBadge(dueDateStr) {
+    const clean = String(dueDateStr || "").trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+        return { visible: false, label: "", urgency: "normal", tooltip: "" }
+    }
+    const parts = clean.split("-")
+    const dueUtc = Date.UTC(
+        Number(parts[0]),
+        Number(parts[1]) - 1,
+        Number(parts[2])
+    )
+    const now = new Date()
+    const todayUtc = Date.UTC(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+    )
+    const days = Math.round((dueUtc - todayUtc) / 86400000)
+
+    if (days < 0) {
+        return {
+            visible: true,
+            label: "Overdue " + Math.abs(days) + "d",
+            urgency: "overdue",
+            tooltip: "Due: " + clean
+        }
+    }
+    if (days === 0) {
+        return {
+            visible: true,
+            label: "Today",
+            urgency: "soon",
+            tooltip: "Due today (" + clean + ")"
+        }
+    }
+    if (days === 1) {
+        return {
+            visible: true,
+            label: "1d",
+            urgency: "soon",
+            tooltip: "Due tomorrow (" + clean + ")"
+        }
+    }
+    return {
+        visible: true,
+        label: days + "d",
+        urgency: days <= 3 ? "soon" : "normal",
+        tooltip: "Due in " + days + " days (" + clean + ")"
+    }
+}
+
 function formatRelativeTime(timestampSec) {
     const ts = Number(timestampSec)
     if (!ts || ts <= 0) return ""
@@ -182,6 +294,87 @@ function lastRefreshLabel(lastRefreshMs, nowMs) {
     }
     const days = Math.floor(seconds / 86400)
     return "Updated " + days + (days === 1 ? " day ago" : " days ago")
+}
+
+function parseSearchQuery(rawQuery) {
+    const parsed = {
+        extensions: [],
+        types: [],
+        timeFilter: "",
+        projects: [],
+        excludes: [],
+        fuzzyTerms: []
+    }
+    const tokens = String(rawQuery || "").trim().split(/\s+/)
+    for (let i = 0; i < tokens.length; ++i) {
+        const token = tokens[i]
+        if (!token) continue
+
+        if (token.length > 1 && token[0] === "-") {
+            parsed.excludes.push(stripDiacritics(token.slice(1)))
+            continue
+        }
+
+        const colonIdx = token.indexOf(":")
+        if (colonIdx > 0 && colonIdx < token.length - 1) {
+            const key = stripDiacritics(token.slice(0, colonIdx))
+            const val = stripDiacritics(token.slice(colonIdx + 1))
+
+            if (key === "ext") {
+                const cleanExt = val.replace(/^\./, "")
+                if (cleanExt) parsed.extensions.push(cleanExt)
+                continue
+            }
+            if (key === "tipo" || key === "type") {
+                const mappedType = TYPE_FILTER_ALIASES[val] || val
+                if (mappedType) parsed.types.push(mappedType)
+                continue
+            }
+            if (key === "modificado" || key === "modified" || key === "time") {
+                const mappedTime = TIME_FILTER_ALIASES[val] || ""
+                if (mappedTime) parsed.timeFilter = mappedTime
+                continue
+            }
+            if (key === "projeto" || key === "project") {
+                if (val) parsed.projects.push(val)
+                continue
+            }
+        }
+
+        parsed.fuzzyTerms.push(token)
+    }
+    return parsed
+}
+
+function matchesTimeWindow(timestampSec, timeFilter, nowMs) {
+    if (!timeFilter) return true
+    const ts = Number(timestampSec || 0)
+    if (ts <= 0) return false
+
+    const nowSec = Math.floor((nowMs || Date.now()) / 1000)
+    const diff = nowSec - ts
+    if (diff < 0) return true
+
+    if (timeFilter === "1h") return diff <= 3600
+    if (timeFilter === "today") {
+        const now = new Date(nowMs || Date.now())
+        const startOfTodaySec = Math.floor(
+            new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+                / 1000
+        )
+        return ts >= startOfTodaySec
+    }
+    if (timeFilter === "yesterday") {
+        const now = new Date(nowMs || Date.now())
+        const startOfTodaySec = Math.floor(
+            new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+                / 1000
+        )
+        return ts >= startOfTodaySec - 86400 && ts < startOfTodaySec
+    }
+    if (timeFilter === "7d") return diff <= 7 * 86400
+    if (timeFilter === "30d") return diff <= 30 * 86400
+    return true
 }
 
 function fuzzyMatch(query, target) {
@@ -222,24 +415,114 @@ function fuzzyMatch(query, target) {
     return { match: isMatch, score: isMatch ? score : -1 }
 }
 
-function searchItems(query, items) {
-    if (!query || query.length === 0) return items
+function searchItems(query, items, activeTypeFilter, activeTimeFilter) {
+    const typeChip = String(activeTypeFilter || "").trim().toLowerCase()
+    const timeChip = String(activeTimeFilter || "").trim().toLowerCase()
+    const rawQuery = String(query || "").trim()
 
+    if (!rawQuery && !typeChip && !timeChip) return items
+
+    const parsed = parseSearchQuery(rawQuery)
+    const fuzzyQuery = parsed.fuzzyTerms.join(" ")
+    const effectiveTime = parsed.timeFilter || timeChip
+    const nowMs = Date.now()
     let results = []
+
     for (let i = 0; i < items.length; ++i) {
         let item = items[i]
-        let nameMatch = fuzzyMatch(query, item.name)
-        let pathMatch = fuzzyMatch(query, item.path)
+        const itemCat = fileCategory(item.path, item.kind)
+        const itemExt = fileExtension(item.path)
 
-        if (nameMatch.match || pathMatch.match) {
-            let finalScore = nameMatch.match
-                ? nameMatch.score * 1.5
-                : pathMatch.score
-            results.push({ item: item, score: finalScore })
+        if (typeChip && itemCat !== typeChip) continue
+
+        if (parsed.types.length > 0) {
+            let typeOk = true
+            for (let t = 0; t < parsed.types.length; ++t) {
+                if (itemCat !== parsed.types[t]) {
+                    typeOk = false
+                    break
+                }
+            }
+            if (!typeOk) continue
+        }
+
+        if (parsed.extensions.length > 0) {
+            let extOk = false
+            for (let e = 0; e < parsed.extensions.length; ++e) {
+                if (itemExt === parsed.extensions[e]) {
+                    extOk = true
+                    break
+                }
+            }
+            if (!extOk) continue
+        }
+
+        if (effectiveTime && !matchesTimeWindow(item.timestamp, effectiveTime, nowMs)) {
+            continue
+        }
+
+        const haystack = stripDiacritics(
+            item.name + " " + (item.original_name || "") + " " + item.path + " " + (item.note || "")
+        )
+
+        if (parsed.projects.length > 0) {
+            const segments = stripDiacritics(item.path).split("/")
+            let projOk = true
+            for (let p = 0; p < parsed.projects.length; ++p) {
+                const needle = parsed.projects[p]
+                let foundSeg = false
+                for (let s = 0; s < segments.length; ++s) {
+                    if (segments[s].indexOf(needle) !== -1) {
+                        foundSeg = true
+                        break
+                    }
+                }
+                if (!foundSeg) {
+                    projOk = false
+                    break
+                }
+            }
+            if (!projOk) continue
+        }
+
+        if (parsed.excludes.length > 0) {
+            let excluded = false
+            for (let x = 0; x < parsed.excludes.length; ++x) {
+                if (haystack.indexOf(parsed.excludes[x]) !== -1) {
+                    excluded = true
+                    break
+                }
+            }
+            if (excluded) continue
+        }
+
+        if (!fuzzyQuery) {
+            results.push({ item: item, score: 0, order: i })
+            continue
+        }
+
+        let nameMatch = fuzzyMatch(fuzzyQuery, item.name)
+        let origMatch = item.original_name
+            ? fuzzyMatch(fuzzyQuery, item.original_name)
+            : { match: false, score: -1 }
+        let pathMatch = fuzzyMatch(fuzzyQuery, item.path)
+        let noteMatch = item.note
+            ? fuzzyMatch(fuzzyQuery, item.note)
+            : { match: false, score: -1 }
+
+        if (nameMatch.match || origMatch.match || pathMatch.match || noteMatch.match) {
+            let best = -1e9
+            if (nameMatch.match) best = Math.max(best, nameMatch.score * 1.5)
+            if (origMatch.match) best = Math.max(best, origMatch.score * 1.3)
+            if (noteMatch.match) best = Math.max(best, noteMatch.score * 1.2)
+            if (pathMatch.match) best = Math.max(best, pathMatch.score)
+            results.push({ item: item, score: best, order: i })
         }
     }
 
-    results.sort(function(a, b) { return b.score - a.score })
+    if (fuzzyQuery) {
+        results.sort(function(a, b) { return b.score - a.score })
+    }
     return results.map(function(entry) { return entry.item })
 }
 
@@ -250,6 +533,8 @@ function normalizeItemList(rawList, defaultKind) {
         let item = rawList[i]
         out.push({
             name: String(item.name || ""),
+            original_name: String(item.original_name || item.name || ""),
+            alias: String(item.alias || ""),
             path: String(item.path || ""),
             kind: String(item.kind || defaultKind),
             exists: item.exists !== false,
@@ -257,7 +542,9 @@ function normalizeItemList(rawList, defaultKind) {
             url: String(item.url || ""),
             timestamp: Number(item.timestamp || 0),
             is_git: Boolean(item.is_git),
-            git_branch: String(item.git_branch || "")
+            git_branch: String(item.git_branch || ""),
+            note: String(item.note || ""),
+            due_date: String(item.due_date || "")
         })
     }
     return out
