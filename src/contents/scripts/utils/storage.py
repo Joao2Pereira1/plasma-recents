@@ -2,11 +2,14 @@
 
 """Shared XDG directory helpers, path normalization, and atomic JSON I/O."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shutil
+import sqlite3
 import tempfile
-from typing import Any
+from typing import Any, Iterator
 
 from logger import log
 
@@ -58,6 +61,53 @@ def normalize_local_path(path: str) -> str:
         return str(Path(path).expanduser().resolve(strict=False))
     except (OSError, RuntimeError):
         return os.path.abspath(os.path.normpath(os.path.expanduser(path)))
+
+
+def choose_preferred_path(existing_path: str, candidate_path: str) -> str:
+    """Choose the cleaner display path when two paths share a symlink target."""
+    if existing_path == candidate_path:
+        return existing_path
+
+    existing_is_link = Path(existing_path).is_symlink()
+    candidate_is_link = Path(candidate_path).is_symlink()
+
+    if len(candidate_path) != len(existing_path):
+        return (
+            candidate_path
+            if len(candidate_path) < len(existing_path)
+            else existing_path
+        )
+
+    if existing_is_link and not candidate_is_link:
+        return candidate_path
+    return existing_path
+
+
+@contextmanager
+def safe_sqlite_copy(
+    db_path: Path, prefix: str = "recents-sqlite-"
+) -> Iterator[sqlite3.Connection]:
+    """Copy a SQLite DB (and WAL/SHM sidecars) to a temp dir and connect."""
+    with tempfile.TemporaryDirectory(prefix=prefix) as temp_dir:
+        copied = Path(temp_dir) / db_path.name
+        try:
+            shutil.copyfile(db_path, copied)
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(f"{db_path}{suffix}")
+                if sidecar.is_file():
+                    shutil.copyfile(sidecar, Path(f"{copied}{suffix}"))
+        except OSError as exc:
+            log.error(
+                f"Failed to create temporary copy of database "
+                f"'{db_path}': {exc}"
+            )
+            raise
+
+        conn = sqlite3.connect(copied)
+        try:
+            yield conn
+        finally:
+            conn.close()
 
 
 def validate_safe_target_path(raw_path: Any) -> tuple[Path | None, str | None]:

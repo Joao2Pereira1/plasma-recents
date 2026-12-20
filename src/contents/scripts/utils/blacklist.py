@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 
-"""System and user-configured path blacklisting."""
+"""System and user-configured path and extension blacklisting."""
 
 import os
+from pathlib import Path
+from typing import Any
 
 BLACKLIST_EXACT = {
     "/",
@@ -25,11 +27,35 @@ def _normalize_path(path: str) -> str:
     return os.path.abspath(os.path.normpath(os.path.expanduser(path)))
 
 
+def normalize_excluded_extensions(raw_extensions: Any) -> list[str]:
+    """Normalize user-configured file extensions to lowercase '.ext' form."""
+    if not isinstance(raw_extensions, list):
+        return []
+    seen: set[str] = set()
+    normalized: list[str] = []
+    for entry in raw_extensions:
+        if not isinstance(entry, str):
+            continue
+        cleaned = entry.strip().lower()
+        if not cleaned:
+            continue
+        if cleaned.startswith("*."):
+            cleaned = cleaned[1:]
+        elif not cleaned.startswith("."):
+            cleaned = f".{cleaned}"
+        if cleaned == "." or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        normalized.append(cleaned)
+    return normalized
+
+
 def is_path_blacklisted(
     target_path: str,
     excluded_directories: list[str] | None = None,
+    excluded_extensions: list[str] | None = None,
 ) -> bool:
-    """Return True if a path is a system location or user-excluded dir."""
+    """Return True if a path is a system location or user-excluded target."""
     if not target_path:
         return True
 
@@ -42,14 +68,20 @@ def is_path_blacklisted(
     if normalized.startswith(BLACKLIST_PREFIXES):
         return True
 
-    if not excluded_directories:
-        return False
+    if excluded_directories:
+        for raw_dir in excluded_directories:
+            if not isinstance(raw_dir, str) or not raw_dir.strip():
+                continue
+            excluded = _normalize_path(raw_dir.strip())
+            if normalized == excluded or normalized.startswith(
+                excluded + os.sep
+            ):
+                return True
 
-    for raw_dir in excluded_directories:
-        if not isinstance(raw_dir, str) or not raw_dir.strip():
-            continue
-        excluded = _normalize_path(raw_dir.strip())
-        if normalized == excluded or normalized.startswith(excluded + os.sep):
+    if excluded_extensions and not os.path.isdir(normalized):
+        ext_set = set(normalize_excluded_extensions(excluded_extensions))
+        suffix = Path(normalized).suffix.lower()
+        if suffix and suffix in ext_set:
             return True
 
     return False
