@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pre-push quality gate for Plasma Recents.
+# Activate locally with: git config core.hooksPath .githooks
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo "[pre-push] 1/4 Checking PEP 8 line length (<= 79 chars) in backend..."
+python3 - <<'PY'
+import pathlib, sys
+bad = [
+    (str(p), idx + 1, len(line))
+    for p in sorted(pathlib.Path("src/contents/scripts").rglob("*.py"))
+    for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines())
+    if len(line) > 79
+]
+if bad:
+    for path, lineno, length in bad:
+        print(f"  Line too long ({length} > 79): {path}:{lineno}")
+    sys.exit(1)
+PY
+
+echo "[pre-push] 2/4 Running pytest..."
+pytest -q
+
+echo "[pre-push] 3/4 Running qmllint..."
+if command -v qmllint >/dev/null 2>&1; then
+    qmllint \
+        src/contents/ui/main.qml \
+        src/contents/ui/configGeneral.qml \
+        src/contents/ui/components/*.qml \
+        src/contents/config/config.qml
+else
+    echo "  qmllint not found in PATH; skipping local QML lint."
+fi
+
+echo "[pre-push] 4/4 Running optional static analysis (ruff/bandit/mypy)..."
+if command -v ruff >/dev/null 2>&1; then
+    ruff check src/contents/scripts tests
+fi
+if command -v bandit >/dev/null 2>&1; then
+    bandit -q -c pyproject.toml -r src/contents/scripts
+fi
+if command -v mypy >/dev/null 2>&1; then
+    mypy src/contents/scripts
+fi
+
+echo "[pre-push] All checks passed."
