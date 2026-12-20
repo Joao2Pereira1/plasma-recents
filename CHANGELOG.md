@@ -7,28 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+### Added
+
+* **Quick Preview (`PreviewOverlay.qml`, `--preview`)**: Press `Space` (configurable via `preview_shortcut` in `config.json` / Settings) on a selected item with list focus, or use **Preview** in the context menu, to inspect text/code (up to 32 KB), rendered Markdown (`Text.MarkdownText`), images, folder contents, and optional PDF first-page previews via `pdftoppm`.
+* Unit and CLI tests for item preview and `preview_shortcut` (`tests/test_preview.py`).
+
+## [1.3.0] - 2026-12-20
+
+### Added
+
+* **Structured Search Syntax**: Support `ext:`, `tipo:`/`type:`, `modificado:`/`modified:`, `projeto:`/`project:`, and `-exclude` (extensible PT/EN synonyms) combined with fuzzy search in `itemUtils.js`.
+* **Compact Search Filter Buttons**: Added Type (`view-filter`) and Time (`view-history`) filter buttons inline with the search bar without adding vertical height.
+* **Item Aliases (`--set-alias`)**: Rename any item locally via **Rename (Alias)…** in the context menu while keeping the real path intact and searchable.
+* **Pinned Notes & Deadlines (`--update-pinned-meta`)**: Attach optional short notes and `YYYY-MM-DD` due dates to Pinned items via **Edit Note / Deadline…**, displaying urgency countdown badges on Row 1 and subtle conditional note lines (0 px when empty).
+* Automated tests for aliases and Pinned note/due-date persistence (`tests/test_history.py`, `tests/test_pinned_store.py`, `tests/test_main_cli.py`).
+
+## [1.2.0] - 2026-12-20
+
+### Added
+
+* **File Category Badges & Native KDE/Breeze Icons**: Display `PDF`, `IMAGE`, `CODE`, `DOC`, `VIDEO`, `AUDIO`, `ARCHIVE`, and `FILE` badges alongside native KDE/Breeze MIME icons (`Kirigami.Icon`).
+* **Deterministic Project Accent Colors**: Stable path-hash colors for folders and workspaces to distinguish similarly named projects (e.g. multiple `codebase` folders).
+* **Git Repository & Branch Detection (`utils/git_info.py`)**: Detect `.git` repositories (including worktrees/submodules) by reading `.git/HEAD` directly without spawning `git`, showing `folder-git` icons and a compact branch badge.
+* **Edit in Terminal (`--edit-in-terminal`)**: Direct context-menu action to open files in a CLI editor inside the terminal, with configurable `terminal_editor` (command name or binary path) and automatic fallback (`$VISUAL`/`$EDITOR` → `micro` → `nvim` → `vim` → `nano`).
+* **Copy Keyboard Shortcuts**: `Ctrl+Shift+C` copies the selected item's path and `Ctrl+Alt+C` copies file content or folder file list.
+* Automated tests for Git detection and `Edit in Terminal` (`tests/test_git_info.py`, `tests/test_terminal.py`).
+
+### Improved
+
+* Clarified Pinned reorder handle label to `Reorder` / `Reorder / Drag` with descriptive tooltips.
+* Improved footer readability (`Updated ... - N` with slightly larger font and higher contrast).
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
 
-* **Quick Preview (`PreviewOverlay.qml`, `--preview`)**: Press `Space` (configurable via `preview_shortcut` in settings) on a selected item or use **Preview** in the context menu to inspect text/code (up to 32 KB), rendered Markdown (`Text.MarkdownText`), images, folder contents, and optional PDF first-page previews via `pdftoppm`.
-* **Structured Search Syntax & Compact Filter Buttons**: Support `ext:`, `tipo:`/`type:`, `modificado:`/`modified:`, `projeto:`/`project:`, and `-exclude` (PT/EN synonyms) combined with fuzzy search, plus two compact Type and Time filter buttons on the search bar.
-* **Item Aliases (`--set-alias`) & Pinned Notes/Deadlines (`--update-pinned-meta`)**: Rename items locally via **Rename (Alias)…**, attach optional short notes and `YYYY-MM-DD` due dates to Pinned items with urgency badges and subtle conditional note lines, and search across aliases and notes.
-* **Git Repository & Branch Detection (`utils/git_info.py`)**: Detect `.git` repositories (including worktrees/submodules) by reading `.git/HEAD` directly without spawning `git`, displaying `folder-git` icons and a compact branch badge.
-* **Visual Identity & Quick Actions**: Category badges (`PDF`, `IMAGE`, `CODE`, `DOC`, `VIDEO`, `AUDIO`, `ARCHIVE`), native KDE/Breeze MIME icons, deterministic project accent colors by path hash, **Edit in Terminal** (`--edit-in-terminal` + configurable `terminal_editor`), `excluded_extensions` filtering, and copy shortcuts (`Ctrl+Shift+C` for path, `Ctrl+Alt+C` for content/file list).
-* **KDE `kactivitymanagerd` Complementary Reader (`xbel_logic/kactivities.py`)**: Merge read-only temporary copies of KDE's activity database with XBEL recents to capture PDFs and files not written to `recently-used.xbel`.
-* **CI, Security & Quality Gates**: GitHub Actions workflow (`.github/workflows/ci.yml` with `ruff`, `mypy`, `bandit`, `gitleaks`, Qt 6 `qmllint`, and `pytest --cov`), local `.githooks/pre-push` hook, `pyproject.toml`, `SECURITY.md`, and expanded adversarial security/unit tests (91 tests passing).
-
-### Changed & Improved
-
-* **Faster, Safer `ZIP & Drag`**: Switched `drag_export.py` to `ZIP_STORED` with strict **80 MB** and **2,000 files** limits, immediate cleanup on limit exceeded, and red error banners (`Kirigami.MessageType.Error`).
-* Clarified the Pinned drag handle label to `Reorder` / `Reorder / Drag` with descriptive tooltips and improved footer readability (`Updated ... - N`).
+* **KDE `kactivitymanagerd` Integration (`xbel_logic/kactivities.py`)**: Merge read-only temporary copies of KDE's activity SQLite database with XBEL recents to capture PDFs and files not written to `recently-used.xbel`.
+* **Excluded File Extensions (`excluded_extensions`)**: Filter unwanted file types (e.g. `.png`, `.tmp`) across recent tabs while keeping Pinned untouched, configurable in `config.json` and Plasma Settings.
+* Automated tests for `kactivitymanagerd`, symlink deduplication, MIME defaults, and `excluded_extensions` (`tests/test_kactivities.py`).
 
 ### Fixed
 
 * Sort XBEL bookmarks by timestamp descending before applying `limit` so recently reopened older bookmarks are no longer hidden.
 * Deduplicate symlinked files and folders across XBEL, KActivities, and VS Code extractors by canonical path, eliminating duplicate entries and double-favoriting.
 * Narrowed default code-editor MIME types in `open_with_app.py` (removing `"application/*"` from VS Code defaults and parsing `MimeType=` from `.desktop` files) so VS Code no longer appears for `.pdf` files.
+
+## [1.0.1] - 2026-12-20
+
+### Added
+
+* **CI Pipeline & Security Scanning**: Added GitHub Actions workflow (`.github/workflows/ci.yml` with `ruff`, `mypy`, `bandit`, `gitleaks`, Qt 6 `qmllint`, and `pytest --cov`), local `.githooks/pre-push` gate, `pyproject.toml`, `SECURITY.md`, and adversarial security tests (`tests/test_security.py`).
+* **Red Error Banner**: Added `Kirigami.MessageType.Error` support in `main.qml` for `ZIP & Drag` limit and failure alerts.
+
+### Changed & Fixed
+
+* **Faster, Safer `ZIP & Drag`**: Switched `drag_export.py` to `ZIP_STORED` with strict **80 MB** and **2,000 files** limits and immediate cleanup on limit exceeded.
+* Removed unused `xdg_cache_home` import in `vscode_logic/database_locator.py`.
 
 ## [1.0.0] - 2026-12-12
 
