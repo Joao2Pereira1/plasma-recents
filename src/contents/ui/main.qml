@@ -49,6 +49,10 @@ PlasmoidItem {
     property bool launchingApp: false
     property bool selectionDialogOpen: false
     property bool externalDragActive: false
+    property bool previewOpen: false
+    property bool previewLoading: false
+    property var previewPayload: null
+    property string previewError: ""
 
     property var widgetConfig: ({
         max_items: 50,
@@ -64,6 +68,7 @@ PlasmoidItem {
         show_pinned_tab: true,
         terminal: "",
         terminal_editor: "",
+        preview_shortcut: "Space",
         refresh_interval: 0
     })
     property int visibleLimit: 16
@@ -189,6 +194,10 @@ PlasmoidItem {
     }
 
     function handleEscapeAction() {
+        if (root.previewOpen) {
+            root.closePreview()
+            return
+        }
         if (root.anyFilterActive) {
             root.searchQuery = ""
             root.activeTypeFilter = ""
@@ -233,6 +242,52 @@ PlasmoidItem {
         const entry = currentModel.get(root.selectedIndex)
         if (!entry) return
         copyPath(entry.display_path, "Path copied to clipboard.")
+    }
+
+    function closePreview() {
+        root.previewOpen = false
+        root.previewLoading = false
+        root.previewError = ""
+    }
+
+    function openPreview(targetPath, itemExists) {
+        if (itemExists === false) {
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
+            return
+        }
+        root.previewOpen = true
+        root.previewLoading = true
+        root.previewError = ""
+        root.previewPayload = { name: targetPath.split("/").pop() || targetPath, path: targetPath }
+
+        backend.callJson(
+            "--preview " + backend.shQuote(targetPath),
+            function(payload) {
+                if (!root.previewOpen) return
+                root.previewLoading = false
+                root.previewPayload = payload
+            },
+            function(errMsg) {
+                if (!root.previewOpen) return
+                root.previewLoading = false
+                root.previewError = errMsg
+            },
+            "Could not load preview."
+        )
+    }
+
+    function togglePreviewForSelected() {
+        if (root.previewOpen) {
+            closePreview()
+            return
+        }
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
+        }
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        openPreview(entry.display_path, entry.display_exists)
     }
 
     function copySelectedItemContentOrList() {
@@ -773,6 +828,9 @@ PlasmoidItem {
         onOpenPrimaryRequested: function(path, exists) {
             root.openItemPrimary(path, exists)
         }
+        onPreviewRequested: function(path, exists) {
+            root.openPreview(path, exists)
+        }
         onOpenWithRequested: function(path, exists) {
             root.showOpenWithMenu(path, null, exists)
         }
@@ -866,6 +924,7 @@ PlasmoidItem {
             root.refresh(false)
         } else {
             root.externalDragActive = false
+            root.closePreview()
         }
     }
 
@@ -1044,6 +1103,16 @@ PlasmoidItem {
             context: Qt.WindowShortcut
             enabled: fullRoot.visible
             onActivated: root.copySelectedItemContentOrList()
+        }
+        Shortcut {
+            readonly property string configuredSeq:
+                String(root.widgetConfig.preview_shortcut || "Space").trim() || "Space"
+            sequence: configuredSeq
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+                && !root.selectionDialogOpen
+                && (configuredSeq.toLowerCase() !== "space" || !searchField.activeFocus)
+            onActivated: root.togglePreviewForSelected()
         }
 
         ColumnLayout {
@@ -1352,6 +1421,14 @@ PlasmoidItem {
                         Keys.onEnterPressed: function(event) {
                             root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
                         }
+                        Keys.onSpacePressed: function(event) {
+                            const seq = String(root.widgetConfig.preview_shortcut || "Space")
+                                .trim().toLowerCase()
+                            if (seq === "space") {
+                                root.togglePreviewForSelected()
+                                event.accepted = true
+                            }
+                        }
 
                         footer: Item {
                             width: listView.width
@@ -1401,7 +1478,10 @@ PlasmoidItem {
                             dropAfterTarget: pinnedDropArea.dropAfterTarget
                             backendClient: backend
 
-                            onSelected: root.selectedIndex = index
+                            onSelected: {
+                                root.selectedIndex = index
+                                listView.forceActiveFocus()
+                            }
                             onOpenPrimary: root.openItemPrimary(
                                 model.display_path,
                                 model.display_exists
@@ -1528,6 +1608,23 @@ PlasmoidItem {
             onReorderBlocked: root.notifyPinnedReorderBlocked()
             onDroppedUrlsReceived: function(urls) {
                 root.acceptDroppedUrls(urls)
+            }
+        }
+
+        // Quick preview overlay (Space / configured shortcut / context menu)
+        Components.PreviewOverlay {
+            id: previewOverlay
+            anchors.fill: parent
+            z: 20
+            visible: root.previewOpen
+            loading: root.previewLoading
+            previewData: root.previewPayload
+            errorText: root.previewError
+
+            onCloseRequested: root.closePreview()
+            onOpenRequested: function(path) {
+                root.closePreview()
+                root.openItemPrimary(path, true)
             }
         }
     }

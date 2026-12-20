@@ -32,6 +32,7 @@ Item {
     property bool contextItemPinned: false
 
     signal openPrimaryRequested(string path, bool exists)
+    signal previewRequested(string path, bool exists)
     signal openWithRequested(string path, bool exists)
     signal openAppRequested(string path, string command)
     signal openFolderRequested(string path)
@@ -314,6 +315,15 @@ Item {
             text: menus.currentTabIndex === 0 ? "Open in Code" : "Open"
             icon.name: menus.currentTabIndex === 0 ? "vscode" : "document-open"
             onTriggered: menus.openPrimaryRequested(
+                menus.contextItemPath,
+                menus.contextItemExists
+            )
+        }
+
+        Controls.MenuItem {
+            text: "Preview"
+            icon.name: "quickview"
+            onTriggered: menus.previewRequested(
                 menus.contextItemPath,
                 menus.contextItemExists
             )
