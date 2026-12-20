@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs as Dialogs
 import "../js/itemUtils.js" as ItemUtils
@@ -22,6 +23,9 @@ Item {
 
     property string contextItemPath: ""
     property string contextItemName: ""
+    property string contextItemAlias: ""
+    property string contextItemNote: ""
+    property string contextItemDueDate: ""
     property string contextItemKind: "file"
     property bool contextItemExists: true
     property bool contextItemFavorite: false
@@ -35,6 +39,8 @@ Item {
     signal editInTerminalRequested(string path, bool exists)
     signal toggleFavoriteRequested(string path)
     signal togglePinnedRequested(string path, bool shouldPin)
+    signal renameAliasRequested(string path, string alias)
+    signal updatePinnedMetaRequested(string path, string note, string dueDate)
     signal copyPathRequested(string path)
     signal copyNameRequested(string name)
     signal copyContentRequested(string path, bool exists)
@@ -87,6 +93,126 @@ Item {
             _popupAt(addPinnedMenu, anchorItem, 0, anchorItem.height)
         } else {
             _popupAt(addPinnedMenu, null, 0, 0)
+        }
+    }
+
+    function openRenameAliasDialog() {
+        if (menus.popupHost && renameAliasDialog.parent !== menus.popupHost) {
+            renameAliasDialog.parent = menus.popupHost
+        }
+        aliasInputField.text = menus.contextItemAlias
+        menus.selectionDialogStateChanged(true)
+        renameAliasDialog.open()
+        aliasInputField.forceActiveFocus()
+        aliasInputField.selectAll()
+    }
+
+    function openPinnedMetaDialog() {
+        if (menus.popupHost && pinnedMetaDialog.parent !== menus.popupHost) {
+            pinnedMetaDialog.parent = menus.popupHost
+        }
+        pinnedNoteField.text = menus.contextItemNote
+        pinnedDueDateField.text = menus.contextItemDueDate
+        menus.selectionDialogStateChanged(true)
+        pinnedMetaDialog.open()
+        pinnedNoteField.forceActiveFocus()
+    }
+
+    Controls.Dialog {
+        id: renameAliasDialog
+        title: "Rename (Alias)"
+        modal: true
+        anchors.centerIn: Controls.Overlay.overlay
+        width: menus.popupHost ? Math.min(menus.popupHost.width - 32, 340) : 320
+        standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
+
+        onAccepted: {
+            menus.renameAliasRequested(menus.contextItemPath, aliasInputField.text.trim())
+            menus.selectionDialogStateChanged(false)
+        }
+        onRejected: menus.selectionDialogStateChanged(false)
+        onClosed: menus.selectionDialogStateChanged(false)
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 8
+
+            Controls.Label {
+                Layout.fillWidth: true
+                text: "Custom display name (leave empty to reset):"
+                wrapMode: Text.WordWrap
+            }
+
+            Controls.TextField {
+                id: aliasInputField
+                Layout.fillWidth: true
+                placeholderText: menus.contextItemName
+                onAccepted: renameAliasDialog.accept()
+            }
+        }
+    }
+
+    Controls.Dialog {
+        id: pinnedMetaDialog
+        title: "Edit Note / Deadline"
+        modal: true
+        anchors.centerIn: Controls.Overlay.overlay
+        width: menus.popupHost ? Math.min(menus.popupHost.width - 32, 360) : 340
+        standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
+
+        onAccepted: {
+            menus.updatePinnedMetaRequested(
+                menus.contextItemPath,
+                pinnedNoteField.text.trim(),
+                pinnedDueDateField.text.trim()
+            )
+            menus.selectionDialogStateChanged(false)
+        }
+        onRejected: menus.selectionDialogStateChanged(false)
+        onClosed: menus.selectionDialogStateChanged(false)
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 8
+
+            Controls.Label {
+                Layout.fillWidth: true
+                text: "Short note:"
+            }
+
+            Controls.TextField {
+                id: pinnedNoteField
+                Layout.fillWidth: true
+                placeholderText: "e.g. review function X, account jp"
+                onAccepted: pinnedMetaDialog.accept()
+            }
+
+            Controls.Label {
+                Layout.fillWidth: true
+                text: "Due date (optional, YYYY-MM-DD):"
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Controls.TextField {
+                    id: pinnedDueDateField
+                    Layout.fillWidth: true
+                    placeholderText: "YYYY-MM-DD"
+                    onAccepted: pinnedMetaDialog.accept()
+                }
+
+                Controls.Button {
+                    text: "Clear"
+                    enabled: pinnedNoteField.text.length > 0
+                        || pinnedDueDateField.text.length > 0
+                    onClicked: {
+                        pinnedNoteField.text = ""
+                        pinnedDueDateField.text = ""
+                    }
+                }
+            }
         }
     }
 
@@ -251,6 +377,19 @@ Item {
                 menus.contextItemPath,
                 !menus.contextItemPinned
             )
+        }
+
+        Controls.MenuItem {
+            text: "Rename (Alias)…"
+            icon.name: "edit-rename"
+            onTriggered: menus.openRenameAliasDialog()
+        }
+
+        Controls.MenuItem {
+            visible: menus.currentTabIndex === 4 || menus.contextItemPinned
+            text: "Edit Note / Deadline…"
+            icon.name: "view-pim-notes"
+            onTriggered: menus.openPinnedMetaDialog()
         }
 
         Controls.MenuSeparator {}

@@ -36,6 +36,12 @@ PlasmoidItem {
     property int currentTabIndex: 0
     property int selectedIndex: 0
     property string searchQuery: ""
+    property string activeTypeFilter: ""
+    property string activeTimeFilter: ""
+    readonly property bool anyFilterActive:
+        root.searchQuery.length > 0
+        || root.activeTypeFilter.length > 0
+        || root.activeTimeFilter.length > 0
     property double lastRefreshTimestampMs: 0
     property double refreshClockMs: Date.now()
 
@@ -183,8 +189,10 @@ PlasmoidItem {
     }
 
     function handleEscapeAction() {
-        if (root.searchQuery.length > 0) {
+        if (root.anyFilterActive) {
             root.searchQuery = ""
+            root.activeTypeFilter = ""
+            root.activeTimeFilter = ""
             root.clearReorderBlockedAlertIfActive()
             root.resetPagination()
             root.applyFilter()
@@ -241,7 +249,12 @@ PlasmoidItem {
     }
 
     function applyFilter() {
-        const filtered = ItemUtils.searchItems(root.searchQuery, currentItems)
+        const filtered = ItemUtils.searchItems(
+            root.searchQuery,
+            currentItems,
+            root.activeTypeFilter,
+            root.activeTimeFilter
+        )
         root.totalFilteredCount = filtered.length
         const maxCount = Math.min(filtered.length, root.visibleLimit)
 
@@ -255,6 +268,8 @@ PlasmoidItem {
             const item = filtered[i]
             currentModel.append({
                 display_name: item.name,
+                display_original_name: item.original_name || item.name,
+                display_alias: item.alias || "",
                 display_path: item.path,
                 display_kind: item.kind,
                 display_exists: item.exists !== false,
@@ -263,7 +278,9 @@ PlasmoidItem {
                 display_url: item.url,
                 display_time: ItemUtils.formatRelativeTime(item.timestamp),
                 display_is_git: Boolean(item.is_git),
-                display_git_branch: String(item.git_branch || "")
+                display_git_branch: String(item.git_branch || ""),
+                display_note: String(item.note || ""),
+                display_due_date: String(item.due_date || "")
             })
         }
         root.selectedIndex = currentModel.count > 0
@@ -546,7 +563,7 @@ PlasmoidItem {
     }
 
     function movePinnedItem(sourcePath, targetPath, placeAfter) {
-        if (root.searchQuery.length > 0) {
+        if (root.anyFilterActive) {
             notifyPinnedReorderBlocked()
             return
         }
@@ -564,7 +581,7 @@ PlasmoidItem {
     }
 
     function shiftPinnedItem(targetPath, offset) {
-        if (root.searchQuery.length > 0) {
+        if (root.anyFilterActive) {
             notifyPinnedReorderBlocked()
             return
         }
@@ -576,6 +593,51 @@ PlasmoidItem {
         const moved = ordered.splice(sourceIdx, 1)[0]
         ordered.splice(targetIdx, 0, moved)
         savePinnedOrder(ordered)
+    }
+
+    function setItemAlias(targetPath, aliasText) {
+        const args = "--set-alias " + backend.shQuote(targetPath)
+            + " --alias " + backend.shQuote(aliasText || "")
+        backend.callJson(
+            args,
+            function(payload) {
+                root.alertText = ""
+                setStatus(
+                    payload.alias
+                        ? "Renamed item to '" + payload.alias + "'."
+                        : "Custom alias cleared.",
+                    true
+                )
+                refresh(false)
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
+                showAlert(errMsg)
+            },
+            "Could not save alias."
+        )
+    }
+
+    function updatePinnedMeta(targetPath, noteText, dueDateText) {
+        const args = "--update-pinned-meta " + backend.shQuote(targetPath)
+            + " --note " + backend.shQuote(noteText || "")
+            + " --due-date " + backend.shQuote(dueDateText || "")
+        backend.callJson(
+            args,
+            function(payload) {
+                root.alertText = ""
+                if (Array.isArray(payload.pinned)) {
+                    root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                    applyFilter()
+                }
+                setStatus("Pinned details updated.", true)
+            },
+            function(errMsg) {
+                setStatus(errMsg, true)
+                showError(errMsg)
+            },
+            "Could not update Pinned metadata."
+        )
     }
 
     function acceptDroppedUrls(urls) {
@@ -731,6 +793,12 @@ PlasmoidItem {
         }
         onTogglePinnedRequested: function(path, shouldPin) {
             root.setPinned(path, shouldPin)
+        }
+        onRenameAliasRequested: function(path, alias) {
+            root.setItemAlias(path, alias)
+        }
+        onUpdatePinnedMetaRequested: function(path, note, dueDate) {
+            root.updatePinnedMeta(path, note, dueDate)
         }
         onCopyPathRequested: function(path) {
             root.copyPath(path, "Path copied to clipboard.")
@@ -890,7 +958,7 @@ PlasmoidItem {
         }
 
         function emptyTitle() {
-            if (root.searchQuery.length > 0) return "No matching items"
+            if (root.anyFilterActive) return "No matching items"
             if (root.currentTabIndex === 0) return "No VS Code items found"
             if (root.currentTabIndex === 1) return "No recent files"
             if (root.currentTabIndex === 2) return "No recent folders"
@@ -899,7 +967,7 @@ PlasmoidItem {
         }
 
         function emptyExplanation() {
-            if (root.searchQuery.length > 0) {
+            if (root.anyFilterActive) {
                 return "Try a different query or clear the current filter."
             }
             if (root.currentTabIndex === 0) {
@@ -1083,10 +1151,100 @@ PlasmoidItem {
                     }
                 }
 
+                Controls.ToolButton {
+                    id: typeFilterButton
+                    icon.name: "view-filter"
+                    checkable: true
+                    checked: root.activeTypeFilter.length > 0
+                    onClicked: {
+                        checked = root.activeTypeFilter.length > 0
+                        typeFilterMenu.popup(typeFilterButton, 0, typeFilterButton.height)
+                    }
+                    Accessible.name: root.activeTypeFilter.length > 0
+                        ? "Filter by type (" + root.activeTypeFilter + ")"
+                        : "Filter by file type"
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: Accessible.name
+
+                    Controls.Menu {
+                        id: typeFilterMenu
+                        Repeater {
+                            model: [
+                                { label: "All types", value: "" },
+                                { label: "PDF", value: "pdf" },
+                                { label: "Images", value: "image" },
+                                { label: "Code", value: "code" },
+                                { label: "Documents", value: "document" },
+                                { label: "Videos", value: "video" },
+                                { label: "Audio", value: "audio" },
+                                { label: "Archives", value: "archive" }
+                            ]
+                            delegate: Controls.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: root.activeTypeFilter === modelData.value
+                                onTriggered: {
+                                    root.activeTypeFilter = modelData.value
+                                    if (!root.anyFilterActive) {
+                                        root.clearReorderBlockedAlertIfActive()
+                                    }
+                                    root.resetPagination()
+                                    root.applyFilter()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Controls.ToolButton {
+                    id: timeFilterButton
+                    icon.name: "view-history"
+                    checkable: true
+                    checked: root.activeTimeFilter.length > 0
+                    onClicked: {
+                        checked = root.activeTimeFilter.length > 0
+                        timeFilterMenu.popup(timeFilterButton, 0, timeFilterButton.height)
+                    }
+                    Accessible.name: root.activeTimeFilter.length > 0
+                        ? "Filter by time (" + root.activeTimeFilter + ")"
+                        : "Filter by time"
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: Accessible.name
+
+                    Controls.Menu {
+                        id: timeFilterMenu
+                        Repeater {
+                            model: [
+                                { label: "Any time", value: "" },
+                                { label: "Last 1 hour", value: "1h" },
+                                { label: "Today", value: "today" },
+                                { label: "Yesterday", value: "yesterday" },
+                                { label: "Last 7 days", value: "7d" },
+                                { label: "Last 30 days", value: "30d" }
+                            ]
+                            delegate: Controls.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: root.activeTimeFilter === modelData.value
+                                onTriggered: {
+                                    root.activeTimeFilter = modelData.value
+                                    if (!root.anyFilterActive) {
+                                        root.clearReorderBlockedAlertIfActive()
+                                    }
+                                    root.resetPagination()
+                                    root.applyFilter()
+                                }
+                            }
+                        }
+                    }
+                }
+
                 PlasmaComponents.Label {
-                    visible: root.searchQuery.length > 0
+                    visible: root.anyFilterActive
                     text: root.totalFilteredCount + " / " + root.currentItems.length
-                    opacity: 0.7
+                    opacity: 0.75
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -1230,10 +1388,12 @@ PlasmoidItem {
                             itemTime: model.display_time
                             itemIsGit: model.display_is_git
                             itemGitBranch: model.display_git_branch
+                            itemNote: model.display_note
+                            itemDueDate: model.display_due_date
                             itemIndex: index
                             pinnedCount: root.pinnedItems.length
                             currentTabIndex: root.currentTabIndex
-                            searchActive: root.searchQuery.length > 0
+                            searchActive: root.anyFilterActive
                             isNarrow: fullRoot.isNarrow
                             isCompactActions: fullRoot.isCompactActions
                             isSelected: index === root.selectedIndex
@@ -1268,7 +1428,10 @@ PlasmoidItem {
                             onPinnedReorderBlocked: root.notifyPinnedReorderBlocked()
                             onOpenContextMenu: function(xPos, yPos) {
                                 menus.contextItemPath = model.display_path
-                                menus.contextItemName = model.display_name
+                                menus.contextItemName = model.display_original_name
+                                menus.contextItemAlias = model.display_alias
+                                menus.contextItemNote = model.display_note
+                                menus.contextItemDueDate = model.display_due_date
                                 menus.contextItemKind = model.display_kind
                                 menus.contextItemExists = model.display_exists
                                 menus.contextItemFavorite = model.display_favorite
@@ -1295,20 +1458,22 @@ PlasmoidItem {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.largeSpacing * 4
                     visible: !root.isLoading && root.totalFilteredCount === 0
-                    icon.name: root.searchQuery.length > 0
+                    icon.name: root.anyFilterActive
                         ? "edit-find"
                         : (root.currentTabIndex === 4 ? "pin" : "folder-recent")
                     text: fullRoot.emptyTitle()
                     explanation: fullRoot.emptyExplanation()
-                    helpfulAction: root.searchQuery.length > 0 ? clearSearchAction : null
+                    helpfulAction: root.anyFilterActive ? clearSearchAction : null
                 }
 
                 Kirigami.Action {
                     id: clearSearchAction
-                    text: "Clear search"
+                    text: "Clear filters"
                     icon.name: "edit-clear"
                     onTriggered: {
                         root.searchQuery = ""
+                        root.activeTypeFilter = ""
+                        root.activeTimeFilter = ""
                         root.clearReorderBlockedAlertIfActive()
                         root.resetPagination()
                         root.applyFilter()
@@ -1355,7 +1520,7 @@ PlasmoidItem {
             enabled: root.currentTabIndex === 4
             z: 1
             targetListView: listView
-            searchActive: root.searchQuery.length > 0
+            searchActive: root.anyFilterActive
 
             onMovePinnedRequested: function(sourcePath, targetPath, placeAfter) {
                 root.movePinnedItem(sourcePath, targetPath, placeAfter)

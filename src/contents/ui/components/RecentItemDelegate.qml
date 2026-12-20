@@ -19,6 +19,8 @@ Controls.ItemDelegate {
     property string itemTime: ""
     property bool itemIsGit: false
     property string itemGitBranch: ""
+    property string itemNote: ""
+    property string itemDueDate: ""
     property int itemIndex: 0
     property int pinnedCount: 0
     property int currentTabIndex: 0
@@ -69,6 +71,13 @@ Controls.ItemDelegate {
         || ItemUtils.normalizedKind(itemDelegate.itemKind) === "workspace"
     readonly property color badgeColor:
         categoryColor(itemDelegate.itemPath, itemDelegate.itemKind)
+    readonly property var dueInfo: ItemUtils.dueDateBadge(itemDelegate.itemDueDate)
+    readonly property color dueBadgeColor:
+        dueInfo.urgency === "overdue"
+            ? Kirigami.Theme.negativeTextColor
+            : dueInfo.urgency === "soon"
+                ? Kirigami.Theme.neutralTextColor
+                : Kirigami.Theme.highlightColor
     readonly property color favoriteAccentColor: "#f5b800"
 
     implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -206,6 +215,39 @@ Controls.ItemDelegate {
             }
 
             Rectangle {
+                visible: itemDelegate.dueInfo.visible
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: dueText.implicitWidth + Kirigami.Units.largeSpacing
+                implicitHeight: dueText.implicitHeight + Kirigami.Units.smallSpacing
+                radius: Kirigami.Units.smallSpacing
+                color: itemDelegate.transparentColor(
+                    itemDelegate.dueBadgeColor,
+                    0.18
+                )
+                border.color: itemDelegate.transparentColor(
+                    itemDelegate.dueBadgeColor,
+                    0.65
+                )
+                border.width: 1
+
+                PlasmaComponents.Label {
+                    id: dueText
+                    anchors.centerIn: parent
+                    text: itemDelegate.dueInfo.label
+                    color: itemDelegate.dueBadgeColor
+                    font.bold: true
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.78
+                }
+
+                Controls.ToolTip.visible: dueHover.hovered
+                Controls.ToolTip.text: itemDelegate.dueInfo.tooltip
+
+                HoverHandler {
+                    id: dueHover
+                }
+            }
+
+            Rectangle {
                 visible: itemDelegate.itemIsGit && !itemDelegate.isNarrow
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: gitRow.implicitWidth + Kirigami.Units.smallSpacing * 2
@@ -302,6 +344,38 @@ Controls.ItemDelegate {
                 text: itemDelegate.itemTime
                 opacity: 0.6
                 font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+            }
+        }
+
+        // Optional subtle note row (0 px when empty)
+        RowLayout {
+            visible: itemDelegate.itemNote.length > 0
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
+
+            Kirigami.Icon {
+                source: "view-pim-notes"
+                implicitWidth: Kirigami.Units.iconSizes.small * 0.85
+                implicitHeight: Kirigami.Units.iconSizes.small * 0.85
+                opacity: 0.75
+            }
+
+            PlasmaComponents.Label {
+                id: itemNoteLabel
+                Layout.fillWidth: true
+                text: itemDelegate.itemNote
+                opacity: 0.8
+                font.italic: true
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.86
+                elide: Text.ElideRight
+                maximumLineCount: 1
+
+                Controls.ToolTip.visible: noteHover.hovered && itemNoteLabel.truncated
+                Controls.ToolTip.text: itemDelegate.itemNote
+
+                HoverHandler {
+                    id: noteHover
+                }
             }
         }
 
