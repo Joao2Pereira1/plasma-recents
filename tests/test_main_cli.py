@@ -233,3 +233,16 @@ def test_alias_and_pinned_meta_cli(
     assert pinned_item["original_name"] == "codebase"
     assert pinned_item["note"] == "conta jp"
     assert pinned_item["due_date"] == "2026-12-30"
+
+
+def test_preview_cli(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    doc = tmp_path / "guide.md"
+    doc.write_text("# Hello", encoding="utf-8")
+
+    assert main(["--preview", str(doc)]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["ok"] is True
+    assert res["kind"] == "markdown"
+    assert res["content"] == "# Hello"

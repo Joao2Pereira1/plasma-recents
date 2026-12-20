@@ -53,10 +53,12 @@ def test_validate_config_normalizes_excluded_extensions() -> None:
         {
             "excluded_extensions": ["PNG", "*.tmp", " .Log ", 42, ""],
             "terminal_editor": "  /usr/bin/micro  ",
+            "preview_shortcut": "  Ctrl+Space  ",
         }
     )
     assert validated["excluded_extensions"] == [".png", ".tmp", ".log"]
     assert validated["terminal_editor"] == "/usr/bin/micro"
+    assert validated["preview_shortcut"] == "Ctrl+Space"
 
 
 def test_save_and_ensure_config_persist_values(isolated_home: Path) -> None:
