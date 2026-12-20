@@ -225,6 +225,14 @@ def test_alias_and_pinned_meta_cli(
     assert meta_res["ok"] is True
     assert meta_res["note"] == "conta jp"
     assert meta_res["due_date"] == "2026-12-30"
+    assert meta_res["pinned"][0]["name"] == "My Project"
+    assert meta_res["pinned"][0]["alias"] == "My Project"
+
+    assert main(["--reorder-pinned", json.dumps([str(proj)])]) == 0
+    reorder_res = json.loads(capsys.readouterr().out)
+    assert reorder_res["ok"] is True
+    assert reorder_res["pinned"][0]["name"] == "My Project"
+    assert reorder_res["pinned"][0]["alias"] == "My Project"
 
     assert main([]) == 0
     default_payload = json.loads(capsys.readouterr().out)

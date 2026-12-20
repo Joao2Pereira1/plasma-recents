@@ -74,6 +74,7 @@ PlasmoidItem {
     })
     property int visibleLimit: 16
     property int totalFilteredCount: 0
+    property int pinnedMutationVersion: 0
 
     readonly property int visibleTabCount: Math.max(
         1,
@@ -363,6 +364,7 @@ PlasmoidItem {
                 root.foldersItems = ItemUtils.normalizeItemList(payload.recent_dirs, "folder")
                 root.mostUsedItems = ItemUtils.normalizeItemList(payload.most_used, "file")
                 root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                root.pinnedMutationVersion += 1
                 root.lastRefreshTimestampMs = Date.now()
                 root.refreshClockMs = root.lastRefreshTimestampMs
 
@@ -512,19 +514,141 @@ PlasmoidItem {
         )
     }
 
+    function findItemByPath(targetPath) {
+        const lists = [
+            root.vscodeItems,
+            root.filesItems,
+            root.foldersItems,
+            root.mostUsedItems,
+            root.pinnedItems
+        ]
+        for (let listIdx = 0; listIdx < lists.length; ++listIdx) {
+            const list = lists[listIdx]
+            for (let itemIdx = 0; itemIdx < list.length; ++itemIdx) {
+                if (list[itemIdx].path === targetPath) {
+                    return list[itemIdx]
+                }
+            }
+        }
+        return null
+    }
+
+    function applyFavoriteInMemory(targetPath, isFavorite) {
+        root.vscodeItems = ItemUtils.applyFavoriteToItems(
+            root.vscodeItems,
+            targetPath,
+            isFavorite,
+            false
+        )
+        root.filesItems = ItemUtils.applyFavoriteToItems(
+            root.filesItems,
+            targetPath,
+            isFavorite,
+            false
+        )
+        root.foldersItems = ItemUtils.applyFavoriteToItems(
+            root.foldersItems,
+            targetPath,
+            isFavorite,
+            false
+        )
+        root.mostUsedItems = ItemUtils.applyFavoriteToItems(
+            root.mostUsedItems,
+            targetPath,
+            isFavorite,
+            true
+        )
+        applyFilter()
+    }
+
+    function applyAliasInMemory(targetPath, aliasText) {
+        root.vscodeItems = ItemUtils.applyAliasToItems(
+            root.vscodeItems,
+            targetPath,
+            aliasText
+        )
+        root.filesItems = ItemUtils.applyAliasToItems(
+            root.filesItems,
+            targetPath,
+            aliasText
+        )
+        root.foldersItems = ItemUtils.applyAliasToItems(
+            root.foldersItems,
+            targetPath,
+            aliasText
+        )
+        root.mostUsedItems = ItemUtils.applyAliasToItems(
+            root.mostUsedItems,
+            targetPath,
+            aliasText
+        )
+        root.pinnedItems = ItemUtils.applyAliasToItems(
+            root.pinnedItems,
+            targetPath,
+            aliasText
+        )
+        applyFilter()
+    }
+
+    function buildOptimisticPinnedItem(targetPath) {
+        const existing = findItemByPath(targetPath)
+        if (existing) return existing
+        const fallbackName = targetPath.split("/").pop() || targetPath
+        const fallbackKind = ItemUtils.normalizedKind(menus.contextItemKind) === "folder"
+            ? "folder"
+            : "file"
+        return {
+            name: fallbackName,
+            original_name: fallbackName,
+            alias: "",
+            path: targetPath,
+            kind: fallbackKind,
+            exists: true,
+            favorite: false,
+            url: "file://" + targetPath,
+            timestamp: 0,
+            score: 0,
+            base_order: root.pinnedItems.length,
+            is_git: false,
+            git_branch: "",
+            note: "",
+            due_date: ""
+        }
+    }
+
     function toggleFavorite(targetPath) {
+        const existing = findItemByPath(targetPath)
+        const wasFavorite = existing ? Boolean(existing.favorite) : false
+        const nextFavorite = !wasFavorite
+
+        applyFavoriteInMemory(targetPath, nextFavorite)
+        setStatus(
+            nextFavorite
+                ? "Added to Favorites."
+                : "Removed from Favorites.",
+            true
+        )
+
         backend.callJson(
             "--toggle-favorite " + backend.shQuote(targetPath),
             function(payload) {
+                const confirmedFavorite = Boolean(payload.favorite)
+                const confirmedPath = String(payload.path || targetPath)
+                if (confirmedFavorite !== nextFavorite || confirmedPath !== targetPath) {
+                    applyFavoriteInMemory(confirmedPath, confirmedFavorite)
+                    if (confirmedPath !== targetPath) {
+                        applyFavoriteInMemory(targetPath, confirmedFavorite)
+                    }
+                }
                 setStatus(
-                    payload.favorite
+                    confirmedFavorite
                         ? "Added to Favorites."
                         : "Removed from Favorites.",
                     true
                 )
-                refresh(false)
             },
             function(errMsg) {
+                applyFavoriteInMemory(targetPath, wasFavorite)
                 setStatus(errMsg, true)
                 showAlert(errMsg)
             },
@@ -533,27 +657,67 @@ PlasmoidItem {
     }
 
     function setPinned(targetPath, shouldPin) {
+        const previousPinned = root.pinnedItems.slice()
+        const alreadyPinned = previousPinned.some(function(item) {
+            return item.path === targetPath
+        })
+        const optimisticItem = buildOptimisticPinnedItem(targetPath)
+        const itemLabel = ItemUtils.isFolderKind(optimisticItem.kind)
+            ? "Folder"
+            : "File"
+
+        root.pinnedMutationVersion += 1
+        const requestVersion = root.pinnedMutationVersion
+
+        root.pinnedItems = ItemUtils.applyPinnedToggleToItems(
+            root.pinnedItems,
+            targetPath,
+            shouldPin,
+            optimisticItem
+        )
+        applyFilter()
+        setStatus(
+            shouldPin
+                ? (alreadyPinned
+                    ? itemLabel + " is already pinned."
+                    : itemLabel + " added to Pinned.")
+                : itemLabel + " removed from Pinned.",
+            true
+        )
+
         const flag = shouldPin ? "--add-pinned " : "--remove-pinned "
         backend.callJson(
             flag + backend.shQuote(targetPath),
             function(payload) {
-                root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
-                applyFilter()
+                if (requestVersion === root.pinnedMutationVersion
+                        && Array.isArray(payload.pinned)) {
+                    root.pinnedItems = ItemUtils.normalizeItemList(
+                        payload.pinned,
+                        "file"
+                    )
+                    applyFilter()
+                }
                 const pinnedEntry = (payload.pinned || []).find(function(item) {
                     return item.path === targetPath
                 })
                 const itemKind = ItemUtils.normalizedKind(
-                    pinnedEntry ? pinnedEntry.kind : menus.contextItemKind
+                    pinnedEntry ? pinnedEntry.kind : optimisticItem.kind
                 )
                 const label = itemKind === "folder" ? "Folder" : "File"
                 setStatus(
                     shouldPin
-                        ? (payload.added ? label + " added to Pinned." : label + " is already pinned.")
+                        ? (payload.added
+                            ? label + " added to Pinned."
+                            : label + " is already pinned.")
                         : label + " removed from Pinned.",
                     true
                 )
             },
             function(errMsg) {
+                if (requestVersion === root.pinnedMutationVersion) {
+                    root.pinnedItems = previousPinned
+                    applyFilter()
+                }
                 setStatus(errMsg, true)
                 showAlert(errMsg)
             },
@@ -565,6 +729,9 @@ PlasmoidItem {
         const validPaths = paths.filter(function(path) { return Boolean(path) })
         if (validPaths.length === 0) return
 
+        root.pinnedMutationVersion += 1
+        const requestVersion = root.pinnedMutationVersion
+
         const args = validPaths.map(function(path) {
             return "--add-pinned " + backend.shQuote(path)
         }).join(" ")
@@ -572,7 +739,8 @@ PlasmoidItem {
         backend.callJson(
             args,
             function(payload) {
-                if (Array.isArray(payload.pinned)) {
+                if (requestVersion === root.pinnedMutationVersion
+                        && Array.isArray(payload.pinned)) {
                     root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
                     applyFilter()
                 }
@@ -588,7 +756,8 @@ PlasmoidItem {
                 }
             },
             function(errMsg, payload) {
-                if (payload && Array.isArray(payload.pinned)) {
+                if (requestVersion === root.pinnedMutationVersion
+                        && payload && Array.isArray(payload.pinned)) {
                     root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
                     applyFilter()
                 }
@@ -603,14 +772,35 @@ PlasmoidItem {
     }
 
     function savePinnedOrder(orderedPaths) {
+        const previousPinned = root.pinnedItems.slice()
+        root.pinnedMutationVersion += 1
+        const requestVersion = root.pinnedMutationVersion
+
+        root.pinnedItems = ItemUtils.reorderItemsByPaths(
+            root.pinnedItems,
+            orderedPaths
+        )
+        applyFilter()
+        setStatus("Pinned order updated.", true)
+
         backend.callJson(
             "--reorder-pinned " + backend.shQuote(JSON.stringify(orderedPaths)),
             function(payload) {
-                root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
-                applyFilter()
+                if (requestVersion === root.pinnedMutationVersion
+                        && Array.isArray(payload.pinned)) {
+                    root.pinnedItems = ItemUtils.normalizeItemList(
+                        payload.pinned,
+                        "file"
+                    )
+                    applyFilter()
+                }
                 setStatus("Pinned order updated.", true)
             },
             function(errMsg) {
+                if (requestVersion === root.pinnedMutationVersion) {
+                    root.pinnedItems = previousPinned
+                    applyFilter()
+                }
                 setStatus(errMsg, true)
                 showAlert(errMsg)
             },
@@ -633,6 +823,9 @@ PlasmoidItem {
         let insertion = targetIdx + (placeAfter ? 1 : 0)
         if (sourceIdx < insertion) insertion -= 1
         ordered.splice(insertion, 0, moved)
+        if (root.selectedIndex === sourceIdx) {
+            root.selectedIndex = insertion
+        }
         savePinnedOrder(ordered)
     }
 
@@ -648,25 +841,45 @@ PlasmoidItem {
 
         const moved = ordered.splice(sourceIdx, 1)[0]
         ordered.splice(targetIdx, 0, moved)
+        if (root.selectedIndex === sourceIdx) {
+            root.selectedIndex = targetIdx
+        }
         savePinnedOrder(ordered)
     }
 
     function setItemAlias(targetPath, aliasText) {
+        const cleanedAlias = String(aliasText || "").trim()
+        const existing = findItemByPath(targetPath)
+        const previousAlias = existing ? String(existing.alias || "") : ""
+
+        root.alertText = ""
+        applyAliasInMemory(targetPath, cleanedAlias)
+        setStatus(
+            cleanedAlias
+                ? "Renamed item to '" + cleanedAlias + "'."
+                : "Custom alias cleared.",
+            true
+        )
+
         const args = "--set-alias " + backend.shQuote(targetPath)
-            + " --alias " + backend.shQuote(aliasText || "")
+            + " --alias " + backend.shQuote(cleanedAlias)
         backend.callJson(
             args,
             function(payload) {
-                root.alertText = ""
+                const confirmedAlias = String(payload.alias || "")
+                const confirmedPath = String(payload.path || targetPath)
+                if (confirmedAlias !== cleanedAlias || confirmedPath !== targetPath) {
+                    applyAliasInMemory(confirmedPath, confirmedAlias)
+                }
                 setStatus(
-                    payload.alias
-                        ? "Renamed item to '" + payload.alias + "'."
+                    confirmedAlias
+                        ? "Renamed item to '" + confirmedAlias + "'."
                         : "Custom alias cleared.",
                     true
                 )
-                refresh(false)
             },
             function(errMsg) {
+                applyAliasInMemory(targetPath, previousAlias)
                 setStatus(errMsg, true)
                 showAlert(errMsg)
             },
@@ -675,20 +888,51 @@ PlasmoidItem {
     }
 
     function updatePinnedMeta(targetPath, noteText, dueDateText) {
+        const existingPinned = root.pinnedItems.find(function(item) {
+            return item.path === targetPath
+        })
+        const previousNote = existingPinned ? String(existingPinned.note || "") : ""
+        const previousDueDate = existingPinned
+            ? String(existingPinned.due_date || "")
+            : ""
+
+        root.pinnedMutationVersion += 1
+        const requestVersion = root.pinnedMutationVersion
+
+        root.alertText = ""
+        root.pinnedItems = ItemUtils.applyPinnedMetaToItems(
+            root.pinnedItems,
+            targetPath,
+            noteText,
+            dueDateText
+        )
+        applyFilter()
+        setStatus("Pinned details updated.", true)
+
         const args = "--update-pinned-meta " + backend.shQuote(targetPath)
             + " --note " + backend.shQuote(noteText || "")
             + " --due-date " + backend.shQuote(dueDateText || "")
         backend.callJson(
             args,
             function(payload) {
-                root.alertText = ""
-                if (Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                if (requestVersion === root.pinnedMutationVersion
+                        && Array.isArray(payload.pinned)) {
+                    root.pinnedItems = ItemUtils.normalizeItemList(
+                        payload.pinned,
+                        "file"
+                    )
                     applyFilter()
                 }
                 setStatus("Pinned details updated.", true)
             },
             function(errMsg) {
+                root.pinnedItems = ItemUtils.applyPinnedMetaToItems(
+                    root.pinnedItems,
+                    targetPath,
+                    previousNote,
+                    previousDueDate
+                )
+                applyFilter()
                 setStatus(errMsg, true)
                 showError(errMsg)
             },

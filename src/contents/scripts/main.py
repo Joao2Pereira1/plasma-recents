@@ -389,6 +389,16 @@ def _dispatch_config_actions(args: argparse.Namespace) -> int | None:
     return None
 
 
+def _with_pinned_aliases(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach persisted user aliases to any pinned list in a CLI result."""
+    pinned = result.get("pinned")
+    if isinstance(pinned, list):
+        aliases = load_history().get("aliases", {})
+        result = dict(result)
+        result["pinned"] = apply_aliases(pinned, aliases)
+    return result
+
+
 def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
     if args.toggle_favorite is not None:
         return _emit_result(toggle_favorite(args.toggle_favorite))
@@ -397,11 +407,12 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
         errors = [
             result.get("error") for result in results if not result.get("ok")
         ]
+        aliases = load_history().get("aliases", {})
         payload: dict[str, Any] = {
             "ok": not errors,
             "added_count": sum(1 for res in results if res.get("added")),
             "errors": errors,
-            "pinned": list_pinned_items(),
+            "pinned": apply_aliases(list_pinned_items(), aliases),
         }
         if len(results) == 1:
             payload["path"] = results[0].get("path", "")
@@ -411,7 +422,9 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
         emit(payload)
         return 0 if not errors else 1
     if args.remove_pinned is not None:
-        return _emit_result(remove_pinned_file(args.remove_pinned))
+        return _emit_result(
+            _with_pinned_aliases(remove_pinned_file(args.remove_pinned))
+        )
     if args.reorder_pinned is not None:
         try:
             paths = json.loads(args.reorder_pinned)
@@ -419,15 +432,19 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
             return _emit_result(
                 {"ok": False, "error": f"Invalid pinned order JSON: {exc}"}
             )
-        return _emit_result(reorder_pinned_files(paths))
+        return _emit_result(
+            _with_pinned_aliases(reorder_pinned_files(paths))
+        )
     if args.set_alias is not None:
         return _emit_result(set_item_alias(args.set_alias, args.alias))
     if args.update_pinned_meta is not None:
         return _emit_result(
-            update_pinned_meta(
-                args.update_pinned_meta,
-                note=args.note,
-                due_date=args.due_date,
+            _with_pinned_aliases(
+                update_pinned_meta(
+                    args.update_pinned_meta,
+                    note=args.note,
+                    due_date=args.due_date,
+                )
             )
         )
     return None
