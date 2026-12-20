@@ -168,3 +168,27 @@ def test_copy_content_and_folder_files_cli(
     assert list_res["count"] == 2
     assert list_res["text"] == "a.txt b.txt"
     assert copied[-1] == "a.txt b.txt"
+
+
+def test_edit_in_terminal_cli(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    note = tmp_path / "file.py"
+    note.write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "main.edit_in_terminal",
+        lambda target, **_kw: {
+            "ok": True,
+            "editor": "micro",
+            "command": ["konsole", "-e", "micro", target],
+        },
+    )
+
+    assert main(["--edit-in-terminal", str(note)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["editor"] == "micro"

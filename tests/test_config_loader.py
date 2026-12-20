@@ -50,9 +50,13 @@ def test_validate_config_rejects_invalid_types() -> None:
 
 def test_validate_config_normalizes_excluded_extensions() -> None:
     validated = validate_config(
-        {"excluded_extensions": ["PNG", "*.tmp", " .Log ", 42, ""]}
+        {
+            "excluded_extensions": ["PNG", "*.tmp", " .Log ", 42, ""],
+            "terminal_editor": "  /usr/bin/micro  ",
+        }
     )
     assert validated["excluded_extensions"] == [".png", ".tmp", ".log"]
+    assert validated["terminal_editor"] == "/usr/bin/micro"
 
 
 def test_save_and_ensure_config_persist_values(isolated_home: Path) -> None:
