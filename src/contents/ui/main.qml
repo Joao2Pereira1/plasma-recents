@@ -57,6 +57,7 @@ PlasmoidItem {
         show_most_used_tab: true,
         show_pinned_tab: true,
         terminal: "",
+        terminal_editor: "",
         refresh_interval: 0
     })
     property int visibleLimit: 16
@@ -217,6 +218,28 @@ PlasmoidItem {
         }
     }
 
+    function copySelectedItemPath() {
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
+        }
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        copyPath(entry.display_path, "Path copied to clipboard.")
+    }
+
+    function copySelectedItemContentOrList() {
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
+        }
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        if (ItemUtils.isFolderKind(entry.display_kind)) {
+            copyFolderFiles(entry.display_path, entry.display_exists)
+        } else {
+            copyFileContent(entry.display_path, entry.display_exists)
+        }
+    }
+
     function applyFilter() {
         const filtered = ItemUtils.searchItems(root.searchQuery, currentItems)
         root.totalFilteredCount = filtered.length
@@ -238,7 +261,9 @@ PlasmoidItem {
                 display_favorite: Boolean(item.favorite),
                 display_pinned: Boolean(pinnedLookup[item.path]),
                 display_url: item.url,
-                display_time: ItemUtils.formatRelativeTime(item.timestamp)
+                display_time: ItemUtils.formatRelativeTime(item.timestamp),
+                display_is_git: Boolean(item.is_git),
+                display_git_branch: String(item.git_branch || "")
             })
         }
         root.selectedIndex = currentModel.count > 0
@@ -384,6 +409,33 @@ PlasmoidItem {
                 showAlert(errMsg)
             },
             "Could not open terminal."
+        )
+    }
+
+    function editInTerminal(targetPath, itemExists) {
+        if (itemExists === false) {
+            setStatus("Item no longer exists.", true)
+            showAlert("Item no longer exists:\n" + targetPath)
+            return
+        }
+        holdPopupDuringLaunch()
+        backend.callJson(
+            "--edit-in-terminal " + backend.shQuote(targetPath),
+            function(payload) {
+                root.alertText = ""
+                const ed = payload && payload.editor ? payload.editor : "terminal editor"
+                setStatus("Opened in " + ed + ".", true)
+                closeAfterLaunch()
+            },
+            function(errMsg, payload) {
+                setStatus(errMsg, true)
+                if (payload && payload.missing) {
+                    showAlert("Item no longer exists:\n" + targetPath)
+                } else {
+                    showAlert(errMsg)
+                }
+            },
+            "Could not open file in terminal editor."
         )
     }
 
@@ -671,6 +723,9 @@ PlasmoidItem {
         onOpenTerminalRequested: function(path, exists) {
             root.openInTerminal(path, exists)
         }
+        onEditInTerminalRequested: function(path, exists) {
+            root.editInTerminal(path, exists)
+        }
         onToggleFavoriteRequested: function(path) {
             root.toggleFavorite(path)
         }
@@ -909,6 +964,18 @@ PlasmoidItem {
             context: Qt.WindowShortcut
             enabled: fullRoot.visible
             onActivated: root.selectVisibleTabAt(4)
+        }
+        Shortcut {
+            sequence: "Ctrl+Shift+C"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.copySelectedItemPath()
+        }
+        Shortcut {
+            sequence: "Ctrl+Alt+C"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible
+            onActivated: root.copySelectedItemContentOrList()
         }
 
         ColumnLayout {
@@ -1161,6 +1228,8 @@ PlasmoidItem {
                             itemPinned: model.display_pinned
                             itemUrl: model.display_url
                             itemTime: model.display_time
+                            itemIsGit: model.display_is_git
+                            itemGitBranch: model.display_git_branch
                             itemIndex: index
                             pinnedCount: root.pinnedItems.length
                             currentTabIndex: root.currentTabIndex
@@ -1259,8 +1328,8 @@ PlasmoidItem {
                         ? Kirigami.Theme.highlightColor
                         : Kirigami.Theme.textColor
                     font.bold: root.statusHighlighted
-                    opacity: root.statusHighlighted ? 1.0 : 0.6
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+                    opacity: root.statusHighlighted ? 1.0 : 0.78
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.92
                     elide: Text.ElideMiddle
                     maximumLineCount: 1
                 }
@@ -1270,9 +1339,9 @@ PlasmoidItem {
                     text: ItemUtils.lastRefreshLabel(
                         root.lastRefreshTimestampMs,
                         root.refreshClockMs
-                    ) + " · " + root.totalFilteredCount
-                    opacity: 0.55
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.82
+                    ) + " - " + root.totalFilteredCount
+                    opacity: 0.72
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.90
                     elide: Text.ElideRight
                     maximumLineCount: 1
                 }

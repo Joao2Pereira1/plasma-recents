@@ -32,6 +32,7 @@ Item {
     signal openAppRequested(string path, string command)
     signal openFolderRequested(string path)
     signal openTerminalRequested(string path, bool exists)
+    signal editInTerminalRequested(string path, bool exists)
     signal toggleFavoriteRequested(string path)
     signal togglePinnedRequested(string path, bool shouldPin)
     signal copyPathRequested(string path)
@@ -211,6 +212,16 @@ Item {
             text: "Open in Terminal"
             icon.name: "utilities-terminal"
             onTriggered: menus.openTerminalRequested(
+                menus.contextItemPath,
+                menus.contextItemExists
+            )
+        }
+
+        Controls.MenuItem {
+            visible: !ItemUtils.isFolderKind(menus.contextItemKind)
+            text: "Edit in Terminal"
+            icon.name: "document-edit"
+            onTriggered: menus.editInTerminalRequested(
                 menus.contextItemPath,
                 menus.contextItemExists
             )

@@ -17,6 +17,8 @@ Controls.ItemDelegate {
     property bool itemPinned: false
     property string itemUrl: ""
     property string itemTime: ""
+    property bool itemIsGit: false
+    property string itemGitBranch: ""
     property int itemIndex: 0
     property int pinnedCount: 0
     property int currentTabIndex: 0
@@ -46,14 +48,27 @@ Controls.ItemDelegate {
         return Qt.rgba(baseColor.r, baseColor.g, baseColor.b, alpha)
     }
 
-    function kindColor(kind) {
-        const value = ItemUtils.normalizedKind(kind)
-        if (value === "workspace") return Kirigami.Theme.negativeTextColor
-        if (ItemUtils.isFolderKind(value)) return Kirigami.Theme.neutralTextColor
-        if (value === "file" || value === "ficheiro") return Kirigami.Theme.positiveTextColor
-        return Kirigami.Theme.highlightColor
+    function categoryColor(path, kind) {
+        const cat = ItemUtils.fileCategory(path, kind)
+        if (cat === "folder" || cat === "workspace") {
+            return ItemUtils.projectAccentColor(path)
+        }
+        if (cat === "pdf") return Kirigami.Theme.negativeTextColor
+        if (cat === "image") return "#9b59b6"
+        if (cat === "code") return Kirigami.Theme.positiveTextColor
+        if (cat === "document") return Kirigami.Theme.highlightColor
+        if (cat === "video" || cat === "audio") {
+            return Kirigami.Theme.neutralTextColor
+        }
+        if (cat === "archive") return "#e67e22"
+        return Kirigami.Theme.positiveTextColor
     }
 
+    readonly property bool isProjectLike:
+        ItemUtils.isFolderKind(itemDelegate.itemKind)
+        || ItemUtils.normalizedKind(itemDelegate.itemKind) === "workspace"
+    readonly property color badgeColor:
+        categoryColor(itemDelegate.itemPath, itemDelegate.itemKind)
     readonly property color favoriteAccentColor: "#f5b800"
 
     implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -127,10 +142,23 @@ Controls.ItemDelegate {
             spacing: Kirigami.Units.smallSpacing
 
             Kirigami.Icon {
-                source: ItemUtils.kindIconName(itemDelegate.itemKind)
+                source: ItemUtils.itemIconName(
+                    itemDelegate.itemPath,
+                    itemDelegate.itemKind,
+                    itemDelegate.itemIsGit
+                )
+                fallback: ItemUtils.kindIconName(itemDelegate.itemKind)
                 implicitWidth: Kirigami.Units.iconSizes.smallMedium
                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
-                color: itemDelegate.kindColor(itemDelegate.itemKind)
+            }
+
+            Rectangle {
+                visible: itemDelegate.isProjectLike
+                Layout.alignment: Qt.AlignVCenter
+                width: 7
+                height: 7
+                radius: 3.5
+                color: itemDelegate.badgeColor
             }
 
             PlasmaComponents.Label {
@@ -178,16 +206,58 @@ Controls.ItemDelegate {
             }
 
             Rectangle {
+                visible: itemDelegate.itemIsGit && !itemDelegate.isNarrow
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: gitRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+                implicitHeight: gitBranchLabel.implicitHeight + Kirigami.Units.smallSpacing
+                radius: Kirigami.Units.smallSpacing
+                color: itemDelegate.transparentColor(
+                    Kirigami.Theme.highlightColor,
+                    0.14
+                )
+                border.color: itemDelegate.transparentColor(
+                    Kirigami.Theme.highlightColor,
+                    0.45
+                )
+                border.width: 1
+
+                RowLayout {
+                    id: gitRow
+                    anchors.centerIn: parent
+                    spacing: 3
+
+                    Kirigami.Icon {
+                        source: "vcs-branch"
+                        implicitWidth: Kirigami.Units.iconSizes.small * 0.8
+                        implicitHeight: Kirigami.Units.iconSizes.small * 0.8
+                        color: Kirigami.Theme.highlightColor
+                    }
+
+                    PlasmaComponents.Label {
+                        id: gitBranchLabel
+                        text: itemDelegate.itemGitBranch.length > 0
+                            ? itemDelegate.itemGitBranch
+                            : "git"
+                        color: Kirigami.Theme.highlightColor
+                        font.bold: true
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.78
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 6
+                    }
+                }
+            }
+
+            Rectangle {
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: kindText.implicitWidth + Kirigami.Units.largeSpacing
                 implicitHeight: kindText.implicitHeight + Kirigami.Units.smallSpacing
                 radius: Kirigami.Units.smallSpacing
                 color: itemDelegate.transparentColor(
-                    itemDelegate.kindColor(itemDelegate.itemKind),
+                    itemDelegate.badgeColor,
                     0.15
                 )
                 border.color: itemDelegate.transparentColor(
-                    itemDelegate.kindColor(itemDelegate.itemKind),
+                    itemDelegate.badgeColor,
                     0.55
                 )
                 border.width: 1
@@ -195,8 +265,11 @@ Controls.ItemDelegate {
                 PlasmaComponents.Label {
                     id: kindText
                     anchors.centerIn: parent
-                    text: ItemUtils.kindLabel(itemDelegate.itemKind).toUpperCase()
-                    color: itemDelegate.kindColor(itemDelegate.itemKind)
+                    text: ItemUtils.categoryLabel(
+                        itemDelegate.itemPath,
+                        itemDelegate.itemKind
+                    )
+                    color: itemDelegate.badgeColor
                     font.bold: true
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.78
                 }
@@ -413,12 +486,25 @@ Controls.ItemDelegate {
 
                     PlasmaComponents.Label {
                         text: itemDelegate.currentTabIndex === 4
-                            ? (fileDragHandle.fileDrag ? "Move / Drag" : "Move")
+                            ? (fileDragHandle.fileDrag ? "Reorder / Drag" : "Reorder")
                             : (fileDragHandle.folderDrag ? "ZIP & Drag" : "Drag")
                         font.bold: true
                         font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.88
                         color: Kirigami.Theme.highlightColor
                     }
+                }
+
+                Controls.ToolTip.visible: dragTipHover.hovered
+                Controls.ToolTip.text: itemDelegate.currentTabIndex === 4
+                    ? (fileDragHandle.fileDrag
+                        ? "Drag vertically to reorder in Pinned, or drag out to another app"
+                        : "Drag vertically to reorder in Pinned")
+                    : (fileDragHandle.folderDrag
+                        ? "Drag folder to another app as a temporary ZIP archive"
+                        : "Drag file to another app")
+
+                HoverHandler {
+                    id: dragTipHover
                 }
 
                 Drag.dragType: Drag.Automatic
