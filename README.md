@@ -1,7 +1,10 @@
 <div align="center">
   <h1>📁 Plasma Recents</h1>
 
-<a href="https://kde.org/plasma-desktop/">
+  <a href="https://github.com/Joao2Pereira1/plasma-recents/actions/workflows/ci.yml">
+    <img src="https://github.com/Joao2Pereira1/plasma-recents/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+  <a href="https://kde.org/plasma-desktop/">
     <img src="https://img.shields.io/badge/KDE%20Plasma%206-1D99F3?style=for-the-badge&logo=kde&logoColor=white" alt="KDE Plasma 6">
   </a>
   <a href="https://www.python.org/">
@@ -110,7 +113,7 @@ Open any item's directory in your detected terminal, or copy its path, name, fil
 - 🔥 **Most Used (Frecency)** — ranks items by combining access frequency and recency with exponential decay.
 - ⭐ **Favorites** — star items to keep them at the top of their tab even if they age out of external history, highlighted with a high-contrast gold accent bar and star badge.
 - 📌 **Pinned Files & Folders** — maintain a curated, manually ordered list of local files and folders in its own tab (`Add File…` / `Add Folder…`, context menu, external drop, and internal drag or `↑`/`↓` reordering with search-active protection).
-- 🖱️ **Drag and Drop** — drag files directly from **Files** or **Pinned** to compatible applications, or use **ZIP & Drag** on folders to export a clean temporary archive (excluding hidden files, common generated/dependency directories, and symlinks; retained for 24 hours after an accepted drop and cleaned up immediately if canceled).
+- 🖱️ **Drag and Drop** — drag files directly from **Files** or **Pinned** to compatible applications, or use **ZIP & Drag** on folders to quickly export a clean temporary archive (`ZIP_STORED`, excluding hidden files, common generated/dependency directories, and symlinks; capped at **80 MB** / **2,000 files** with clear error alerts; retained for 24 hours after an accepted drop and cleaned up immediately if canceled).
 - 📋 **Rich Clipboard Actions** — copy the item's full path (**Copy Path**), filename (**Copy Name**), UTF-8 text file content (**Copy Content**, up to 5 MB with binary detection), or a folder's file names as a single space-separated line (**Copy File List**, e.g. `file1.txt file2.txt`).
 - 📂 **Smart Open With** — filters applications by MIME type / directory support, sorts them by usage frequency per file type, and runs CLI editors (`nvim`, `vim`, `micro`, `nano`, etc.) inside your terminal emulator.
 - ⌨️ **Open in Terminal & Containing Folder** — automatically detects your terminal (`config.json`, `xdg-terminal-exec`, `$TERMINAL`, KDE settings, or installed fallback).
@@ -199,9 +202,12 @@ All widget-owned files follow XDG base directories and are written atomically:
 
 ## Development and Testing
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture details and contribution guidelines.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for architecture details, contribution guidelines, and security practices.
 
 ```bash
+# Activate local pre-push quality gate
+git config core.hooksPath .githooks
+
 # Run backend automated tests
 pytest -v
 

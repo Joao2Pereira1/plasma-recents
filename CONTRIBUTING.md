@@ -154,11 +154,22 @@ When adding a new feature, consider whether it should also be documented in the 
 
 ## Testing
 
+Enable the repository's local `pre-push` quality gate once after cloning so pushes are automatically blocked if tests, QML linting, or PEP 8 line-length checks fail:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 Run the automated checks before opening a pull request:
 
 ```bash
-# Backend unit tests
+# Backend unit and adversarial security tests (with coverage if pytest-cov is installed)
 pytest -v
+
+# Static analysis and security scanning (configured in pyproject.toml)
+ruff check src/contents/scripts tests
+mypy src/contents/scripts
+bandit -c pyproject.toml -r src/contents/scripts
 
 # QML lint checks
 qmllint src/contents/ui/*.qml src/contents/ui/components/*.qml src/contents/config/config.qml
