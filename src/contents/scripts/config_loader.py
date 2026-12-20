@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from logger import log
+from utils.blacklist import normalize_excluded_extensions
 from utils.storage import (
     read_json_file,
     widget_config_dir,
@@ -18,6 +19,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "show_missing_files": False,
     "vscode_db_path": "",
     "excluded_directories": [],
+    "excluded_extensions": [],
     "show_vscode_tab": True,
     "show_files_tab": True,
     "show_directories_tab": True,
@@ -47,6 +49,7 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate and normalize a raw configuration dictionary."""
     validated = DEFAULT_CONFIG.copy()
     validated["excluded_directories"] = []
+    validated["excluded_extensions"] = []
 
     if _is_positive_int(raw.get("max_items")):
         validated["max_items"] = raw["max_items"]
@@ -80,6 +83,10 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
             for entry in excluded
             if isinstance(entry, str) and entry.strip()
         ]
+
+    validated["excluded_extensions"] = normalize_excluded_extensions(
+        raw.get("excluded_extensions")
+    )
 
     return validated
 

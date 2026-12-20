@@ -47,6 +47,11 @@ Controls.ScrollView {
                     ? cfg.excluded_directories
                     : []
                 excludedArea.text = dirs.join("\n")
+
+                const exts = Array.isArray(cfg.excluded_extensions)
+                    ? cfg.excluded_extensions
+                    : []
+                excludedExtField.text = exts.join(", ")
                 unsavedChanges = false
                 statusMessage = ""
             },
@@ -73,6 +78,11 @@ Controls.ScrollView {
             .map(function(line) { return line.trim() })
             .filter(function(line) { return line.length > 0 })
 
+        const excludedExts = excludedExtField.text
+            .split(/[,\s]+/)
+            .map(function(token) { return token.trim() })
+            .filter(function(token) { return token.length > 0 })
+
         const payload = {
             max_items: maxItemsSpin.value,
             page_size: pageSizeSpin.value,
@@ -85,7 +95,8 @@ Controls.ScrollView {
             show_pinned_tab: showPinnedCheck.checked,
             vscode_db_path: vscodeDbField.text.trim(),
             terminal: terminalField.text.trim(),
-            excluded_directories: excluded
+            excluded_directories: excluded,
+            excluded_extensions: excludedExts
         }
 
         const args = "--set-config " + backend.shQuote(JSON.stringify(payload))
@@ -286,6 +297,14 @@ Controls.ScrollView {
                 icon.name: "folder-new"
                 onClicked: excludedDirDialog.open()
             }
+        }
+
+        Controls.TextField {
+            id: excludedExtField
+            Kirigami.FormData.label: "Excluded file extensions:"
+            Layout.fillWidth: true
+            placeholderText: ".png, .tmp, .log"
+            onTextEdited: configPage.unsavedChanges = true
         }
 
         Flow {

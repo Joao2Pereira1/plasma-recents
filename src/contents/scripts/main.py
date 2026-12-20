@@ -409,17 +409,20 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
     )
     db_override = args.db or (config["vscode_db_path"] or None)
     excluded_dirs = list(config["excluded_directories"])
+    excluded_exts = list(config["excluded_extensions"])
 
     recent_files, recent_dirs = get_xbel_recent_items(
         limit=limit,
         include_missing=include_missing,
         excluded_directories=excluded_dirs,
+        excluded_extensions=excluded_exts,
     )
     vscode_items, vscode_errors = fetch_vscode_items(
         limit=limit,
         include_missing=include_missing,
         db_override=db_override,
         excluded_directories=excluded_dirs,
+        excluded_extensions=excluded_exts,
         force_refresh=bool(args.force_refresh),
     )
 

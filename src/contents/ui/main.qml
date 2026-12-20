@@ -50,6 +50,7 @@ PlasmoidItem {
         show_missing_files: false,
         vscode_db_path: "",
         excluded_directories: [],
+        excluded_extensions: [],
         show_vscode_tab: true,
         show_files_tab: true,
         show_directories_tab: true,
