@@ -14,6 +14,8 @@ from logger import log
 from utils.storage import widget_cache_dir
 
 EXPORT_MAX_AGE_SECONDS = 24 * 60 * 60
+MAX_EXPORT_BYTES = 80 * 1024 * 1024
+MAX_EXPORT_FILES = 2000
 EXCLUDED_DIRECTORIES = {
     ".git",
     ".hg",
@@ -38,6 +40,19 @@ EXCLUDED_DIRECTORIES = {
     "venv",
     "vendor",
 }
+
+
+class _ExportLimitError(Exception):
+    """Raised when a folder exceeds ZIP & Drag size or file count limits."""
+
+
+def _format_size_limit(num_bytes: int) -> str:
+    megabyte = 1024 * 1024
+    if num_bytes >= megabyte:
+        if num_bytes % megabyte == 0:
+            return f"{num_bytes // megabyte} MB"
+        return f"{num_bytes / megabyte:.1f} MB"
+    return f"{num_bytes} bytes"
 
 
 def export_directory() -> Path:
@@ -87,8 +102,12 @@ def cleanup_stale_exports(
             log.warning(f"Could not remove stale drag export '{child}': {exc}")
 
 
-def create_folder_zip(folder_path: str) -> dict[str, Any]:
-    """Create a temporary ZIP of a folder, excluding hidden/generated files."""
+def create_folder_zip(
+    folder_path: str,
+    max_bytes: int = MAX_EXPORT_BYTES,
+    max_files: int = MAX_EXPORT_FILES,
+) -> dict[str, Any]:
+    """Create a fast temporary ZIP of a folder with strict size/file limits."""
     if not isinstance(folder_path, str) or not folder_path.strip():
         return {"ok": False, "error": "No folder path provided."}
 
@@ -122,12 +141,15 @@ def create_folder_zip(folder_path: str) -> dict[str, Any]:
     def raise_walk_error(error: OSError) -> None:
         raise error
 
+    file_count = 0
+    total_bytes = 0
+
     try:
         token_dir.mkdir(mode=0o700)
         with zipfile.ZipFile(
             temporary_path,
             mode="w",
-            compression=zipfile.ZIP_DEFLATED,
+            compression=zipfile.ZIP_STORED,
         ) as archive:
             archive.writestr(f"{source.name}/", "")
             for root, directories, filenames in os.walk(
@@ -157,20 +179,38 @@ def create_folder_zip(folder_path: str) -> dict[str, Any]:
                     file_path = current / filename
                     if filename.startswith(".") or file_path.is_symlink():
                         continue
+                    file_count += 1
+                    if file_count > max_files:
+                        raise _ExportLimitError(
+                            "Folder exceeds the ZIP & Drag limit of "
+                            f"{max_files} files."
+                        )
+                    total_bytes += file_path.stat().st_size
+                    if total_bytes > max_bytes:
+                        limit_label = _format_size_limit(max_bytes)
+                        raise _ExportLimitError(
+                            "Folder exceeds the ZIP & Drag size limit of "
+                            f"{limit_label}."
+                        )
                     archive_name = (archive_dir / filename).as_posix()
                     archive.write(
                         file_path,
                         archive_name,
-                        compress_type=zipfile.ZIP_DEFLATED,
+                        compress_type=zipfile.ZIP_STORED,
                     )
 
         temporary_path.chmod(0o600)
         temporary_path.replace(archive_path)
+    except _ExportLimitError as exc:
+        shutil.rmtree(token_dir, ignore_errors=True)
+        log.warning(f"ZIP export blocked for '{source}': {exc}")
+        return {
+            "ok": False,
+            "limit_exceeded": True,
+            "error": str(exc),
+        }
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
-        try:
-            shutil.rmtree(token_dir, ignore_errors=True)
-        except OSError:
-            pass
+        shutil.rmtree(token_dir, ignore_errors=True)
         log.warning(f"Could not create ZIP for '{source}': {exc}")
         return {"ok": False, "error": f"Could not create folder ZIP: {exc}"}
 
@@ -180,6 +220,8 @@ def create_folder_zip(folder_path: str) -> dict[str, Any]:
         "path": str(archive_path),
         "url": archive_path.as_uri(),
         "name": f"{source.name}.zip",
+        "file_count": file_count,
+        "bytes": total_bytes,
     }
 
 
