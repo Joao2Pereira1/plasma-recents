@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lint and typecheck tools
+        run: python -m pip install --upgrade pip ruff mypy
+
+      - name: Run Ruff (PEP 8 <= 79 chars & security rules)
+        run: ruff check src/contents/scripts tests
+
+      - name: Run Mypy
+        run: mypy src/contents/scripts
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Bandit
+        run: python -m pip install --upgrade pip "bandit[toml]"
+
+      - name: Run Bandit SAST on Python backend
+        run: bandit -c pyproject.toml -r src/contents/scripts
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  qml-lint:
+    name: QML Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6 qmllint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qt6-declarative-dev-tools
+
+      - name: Run qmllint on all QML files
+        run: |
+          QMLLINT="$(command -v qmllint || echo /usr/lib/qt6/bin/qmllint)"
+          FLAGS=(
+            --bare
+            --import disable
+            --missing-type disable
+            --unqualified disable
+            --missing-property disable
+            --incompatible-type disable
+          )
+          if "$QMLLINT" --help 2>&1 | grep -q -- "--unresolved-type"; then
+            FLAGS+=(--unresolved-type disable)
+          fi
+          "$QMLLINT" "${FLAGS[@]}" \
+            src/contents/ui/main.qml \
+            src/contents/ui/configGeneral.qml \
+            src/contents/ui/components/*.qml \
+            src/contents/config/config.qml
+
+  tests:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest pytest-cov
+
+      - name: Run pytest with coverage
+        run: pytest -v --cov=src/contents/scripts --cov-report=term-missing
