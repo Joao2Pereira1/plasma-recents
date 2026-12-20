@@ -51,6 +51,7 @@ from utils.copy_path import (
 )
 from utils.drag_export import cleanup_drag_export, create_folder_zip
 from utils.git_info import enrich_items_with_git
+from utils.preview import build_item_preview
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items, inspect_databases
 from xbel_logic.extract_items import get_xbel_recent_items
@@ -213,6 +214,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="remove a temporary archive created for a folder drag",
     )
     parser.add_argument(
+        "--preview",
+        metavar="PATH",
+        help="build a lightweight preview payload for a file or folder",
+    )
+    parser.add_argument(
         "--config-path",
         action="store_true",
         help="show the path to config.json",
@@ -297,6 +303,8 @@ def _dispatch_utility_actions(args: argparse.Namespace) -> int | None:
         return _emit_result(create_folder_zip(args.create_folder_zip))
     if args.cleanup_drag_export is not None:
         return _emit_result(cleanup_drag_export(args.cleanup_drag_export))
+    if args.preview is not None:
+        return _emit_result(build_item_preview(args.preview))
     if args.list_dbs:
         emit(
             {

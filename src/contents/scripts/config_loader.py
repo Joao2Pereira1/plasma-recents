@@ -27,6 +27,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "show_pinned_tab": True,
     "terminal": "",
     "terminal_editor": "",
+    "preview_shortcut": "Space",
     "refresh_interval": 0,
 }
 
@@ -76,6 +77,10 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
         val = raw.get(str_key)
         if isinstance(val, str):
             validated[str_key] = val.strip()
+
+    raw_shortcut = raw.get("preview_shortcut")
+    if isinstance(raw_shortcut, str) and raw_shortcut.strip():
+        validated["preview_shortcut"] = raw_shortcut.strip()
 
     excluded = raw.get("excluded_directories")
     if isinstance(excluded, list):

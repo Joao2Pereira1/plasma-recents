@@ -43,6 +43,7 @@ Controls.ScrollView {
                 vscodeDbField.text = String(cfg.vscode_db_path || "")
                 terminalField.text = String(cfg.terminal || "")
                 terminalEditorField.text = String(cfg.terminal_editor || "")
+                previewShortcutField.text = String(cfg.preview_shortcut || "Space")
 
                 const dirs = Array.isArray(cfg.excluded_directories)
                     ? cfg.excluded_directories
@@ -97,6 +98,7 @@ Controls.ScrollView {
             vscode_db_path: vscodeDbField.text.trim(),
             terminal: terminalField.text.trim(),
             terminal_editor: terminalEditorField.text.trim(),
+            preview_shortcut: previewShortcutField.text.trim() || "Space",
             excluded_directories: excluded,
             excluded_extensions: excludedExts
         }
@@ -287,6 +289,14 @@ Controls.ScrollView {
             Kirigami.FormData.label: "Preferred CLI editor:"
             Layout.fillWidth: true
             placeholderText: "Empty = auto (micro, nvim, vim, nano) or binary path"
+            onTextEdited: configPage.unsavedChanges = true
+        }
+
+        Controls.TextField {
+            id: previewShortcutField
+            Kirigami.FormData.label: "Preview shortcut:"
+            Layout.fillWidth: true
+            placeholderText: "Space (or Ctrl+Space, F3, …)"
             onTextEdited: configPage.unsavedChanges = true
         }
 
