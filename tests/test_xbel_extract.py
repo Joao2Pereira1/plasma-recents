@@ -91,3 +91,52 @@ def test_get_xbel_recent_items_supports_include_missing(
     assert files_shown[0]["exists"] is False
     assert len(dirs_shown) == 1
     assert dirs_shown[0]["exists"] is False
+
+
+def test_xbel_sorts_by_timestamp_and_deduplicates_symlinks(
+    isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deep = isolated_home / "Very" / "Long" / "Nested" / "Dir"
+    deep.mkdir(parents=True)
+    pdf_reopened = deep / "paper.pdf"
+    older_txt = deep / "old.txt"
+    pdf_reopened.write_text("%PDF", encoding="utf-8")
+    older_txt.write_text("old", encoding="utf-8")
+
+    short_link = isolated_home / "Dir"
+    short_link.symlink_to(deep)
+    symlinked_pdf = short_link / "paper.pdf"
+
+    xbel_dir = isolated_home / ".local" / "share"
+    xbel_dir.mkdir(parents=True)
+    xbel_file = xbel_dir / "recently-used.xbel"
+    # paper.pdf appears FIRST in XML (old position) but has NEWEST timestamp!
+    xbel_file.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<xbel version="1.0">
+  <bookmark href="{pdf_reopened.as_uri()}"
+            modified="2026-12-20T10:00:00Z"/>
+  <bookmark href="{symlinked_pdf.as_uri()}"
+            modified="2026-12-19T10:00:00Z"/>
+  <bookmark href="{older_txt.as_uri()}"
+            modified="2026-12-18T10:00:00Z"/>
+</xbel>
+""",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "xbel_logic.extract_items.is_path_blacklisted",
+        lambda _path, _excluded=None: False,
+    )
+
+    # With limit=1, the reopened PDF must win despite being first in XML.
+    top_files, _ = get_xbel_recent_items(limit=1)
+    assert len(top_files) == 1
+    assert top_files[0]["name"] == "paper.pdf"
+
+    # Symlink and real path must collapse into a single deduplicated entry.
+    all_files, all_dirs = get_xbel_recent_items(limit=10)
+    assert len(all_files) == 2
+    assert len(all_dirs) == 1
+    assert all_dirs[0]["path"] == str(short_link)

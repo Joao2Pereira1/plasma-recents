@@ -48,6 +48,13 @@ def test_validate_config_rejects_invalid_types() -> None:
     assert validated["vscode_db_path"] == "/tmp/state.vscdb"
 
 
+def test_validate_config_normalizes_excluded_extensions() -> None:
+    validated = validate_config(
+        {"excluded_extensions": ["PNG", "*.tmp", " .Log ", 42, ""]}
+    )
+    assert validated["excluded_extensions"] == [".png", ".tmp", ".log"]
+
+
 def test_save_and_ensure_config_persist_values(isolated_home: Path) -> None:
     ensure_path = ensure_config()
     assert ensure_path.is_file()

@@ -115,3 +115,38 @@ def test_fetch_vscode_items_reports_missing_override(tmp_path: Path) -> None:
     assert items == []
     assert len(errors) == 1
     assert "not found" in errors[0].lower()
+
+
+def test_dedupe_collapses_symlinks_and_excludes_extensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deep = tmp_path / "deep" / "nested" / "project"
+    deep.mkdir(parents=True)
+    short = tmp_path / "proj"
+    short.symlink_to(deep)
+
+    deduped = dedupe(
+        [
+            {"name": "project", "path": str(deep), "kind": "folder"},
+            {"name": "proj", "path": str(short), "kind": "folder"},
+        ]
+    )
+    assert len(deduped) == 1
+    assert deduped[0]["path"] == str(short)
+
+    monkeypatch.setattr(
+        "vscode_logic.extract_items.is_path_blacklisted",
+        lambda _path, _excluded=None: False,
+    )
+    payload = json.dumps(
+        {
+            "entries": [
+                {"fileUri": (deep / "image.png").as_uri()},
+                {"fileUri": (deep / "main.py").as_uri()},
+            ]
+        }
+    )
+    extracted = extract_items_from_json(
+        payload, "Code", excluded_extensions=[".png"]
+    )
+    assert [item["name"] for item in extracted] == ["main.py"]

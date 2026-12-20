@@ -174,3 +174,42 @@ def test_open_path_rejects_relative_and_option_paths(
     res = open_path(str(tricky), "default")
     assert res["ok"] is True
     assert launched[-1][-1] == str(tricky)
+
+
+def test_vscode_does_not_match_pdf_even_with_legacy_config(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    write_open_with_apps(
+        [
+            {
+                "name": "Default System Handler",
+                "command": "/usr/bin/xdg-open",
+                "supports_directories": True,
+                "mime_types": ["*/*"],
+            },
+            {
+                "name": "VSCode",
+                "command": "/usr/bin/code -r",
+                "supports_directories": True,
+                "mime_types": ["text/*", "application/*"],
+            },
+            {
+                "name": "Okular",
+                "command": "/usr/bin/okular",
+            },
+        ]
+    )
+
+    pdf = tmp_path / "manual.pdf"
+    pdf.write_text("%PDF-1.4", encoding="utf-8")
+    py_file = tmp_path / "script.py"
+    py_file.write_text("print(1)\n", encoding="utf-8")
+
+    pdf_apps = [app["name"] for app in list_apps_for_path(str(pdf))]
+    assert "VSCode" not in pdf_apps
+    assert "Okular" in pdf_apps
+    assert "Default System Handler" in pdf_apps
+
+    py_apps = [app["name"] for app in list_apps_for_path(str(py_file))]
+    assert "VSCode" in py_apps
+    assert "Okular" not in py_apps
