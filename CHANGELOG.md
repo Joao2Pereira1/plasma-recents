@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+### Added
+
+* **Quick Preview (`PreviewOverlay.qml`, `--preview`)**: Press `Space` (configurable via `preview_shortcut` in settings) on a selected item or use **Preview** in the context menu to inspect text/code (up to 32 KB), rendered Markdown (`Text.MarkdownText`), images, folder contents, and optional PDF first-page previews via `pdftoppm`.
+* **Structured Search Syntax & Compact Filter Buttons**: Support `ext:`, `tipo:`/`type:`, `modificado:`/`modified:`, `projeto:`/`project:`, and `-exclude` (PT/EN synonyms) combined with fuzzy search, plus two compact Type and Time filter buttons on the search bar.
+* **Item Aliases (`--set-alias`) & Pinned Notes/Deadlines (`--update-pinned-meta`)**: Rename items locally via **Rename (Alias)…**, attach optional short notes and `YYYY-MM-DD` due dates to Pinned items with urgency badges and subtle conditional note lines, and search across aliases and notes.
+* **Git Repository & Branch Detection (`utils/git_info.py`)**: Detect `.git` repositories (including worktrees/submodules) by reading `.git/HEAD` directly without spawning `git`, displaying `folder-git` icons and a compact branch badge.
+* **Visual Identity & Quick Actions**: Category badges (`PDF`, `IMAGE`, `CODE`, `DOC`, `VIDEO`, `AUDIO`, `ARCHIVE`), native KDE/Breeze MIME icons, deterministic project accent colors by path hash, **Edit in Terminal** (`--edit-in-terminal` + configurable `terminal_editor`), `excluded_extensions` filtering, and copy shortcuts (`Ctrl+Shift+C` for path, `Ctrl+Alt+C` for content/file list).
+* **KDE `kactivitymanagerd` Complementary Reader (`xbel_logic/kactivities.py`)**: Merge read-only temporary copies of KDE's activity database with XBEL recents to capture PDFs and files not written to `recently-used.xbel`.
+* **CI, Security & Quality Gates**: GitHub Actions workflow (`.github/workflows/ci.yml` with `ruff`, `mypy`, `bandit`, `gitleaks`, Qt 6 `qmllint`, and `pytest --cov`), local `.githooks/pre-push` hook, `pyproject.toml`, `SECURITY.md`, and expanded adversarial security/unit tests (91 tests passing).
+
+### Changed & Improved
+
+* **Faster, Safer `ZIP & Drag`**: Switched `drag_export.py` to `ZIP_STORED` with strict **80 MB** and **2,000 files** limits, immediate cleanup on limit exceeded, and red error banners (`Kirigami.MessageType.Error`).
+* Clarified the Pinned drag handle label to `Reorder` / `Reorder / Drag` with descriptive tooltips and improved footer readability (`Updated ... - N`).
+
+### Fixed
+
+* Sort XBEL bookmarks by timestamp descending before applying `limit` so recently reopened older bookmarks are no longer hidden.
+* Deduplicate symlinked files and folders across XBEL, KActivities, and VS Code extractors by canonical path, eliminating duplicate entries and double-favoriting.
+* Narrowed default code-editor MIME types in `open_with_app.py` (removing `"application/*"` from VS Code defaults and parsing `MimeType=` from `.desktop` files) so VS Code no longer appears for `.pdf` files.
+
 ## [1.0.0] - 2026-12-12
 
 ### Fixed
