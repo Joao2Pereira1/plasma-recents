@@ -27,6 +27,7 @@ PlasmoidItem {
     property string statusText: "Ready"
     property bool statusHighlighted: false
     property string alertText: ""
+    property int alertSeverity: Kirigami.MessageType.Warning
     readonly property string pinnedReorderBlockedMessage:
         "Clear the search field before reordering Pinned items."
     property bool isLoading: false
@@ -107,8 +108,15 @@ PlasmoidItem {
         }
     }
 
-    function showAlert(message) {
+    function showAlert(message, severity) {
+        root.alertSeverity = severity !== undefined
+            ? severity
+            : Kirigami.MessageType.Warning
         root.alertText = String(message || "")
+    }
+
+    function showError(message) {
+        showAlert(message, Kirigami.MessageType.Error)
     }
 
     function notifyPinnedReorderBlocked() {
@@ -1072,7 +1080,7 @@ PlasmoidItem {
             Kirigami.InlineMessage {
                 id: alertBanner
                 Layout.fillWidth: true
-                type: Kirigami.MessageType.Warning
+                type: root.alertSeverity
                 visible: root.alertText.length > 0
                 text: root.alertText
                 showCloseButton: true
@@ -1205,6 +1213,9 @@ PlasmoidItem {
                             }
                             onAlertMessage: function(message) {
                                 root.showAlert(message)
+                            }
+                            onErrorMessage: function(message) {
+                                root.showError(message)
                             }
                         }
                     }

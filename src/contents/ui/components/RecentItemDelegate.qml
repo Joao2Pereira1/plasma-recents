@@ -40,6 +40,7 @@ Controls.ItemDelegate {
     signal externalDragChanged(bool active)
     signal statusMessage(string message)
     signal alertMessage(string message)
+    signal errorMessage(string message)
 
     function transparentColor(baseColor, alpha) {
         return Qt.rgba(baseColor.r, baseColor.g, baseColor.b, alpha)
@@ -363,7 +364,7 @@ Controls.ItemDelegate {
                                 )
                                 dragToken = ""
                                 itemDelegate.externalDragChanged(false)
-                                itemDelegate.alertMessage("Could not prepare folder ZIP.")
+                                itemDelegate.errorMessage("Could not prepare folder ZIP.")
                                 return
                             }
                             itemDelegate.statusMessage("Folder ZIP ready to drop.")
@@ -372,7 +373,7 @@ Controls.ItemDelegate {
                             preparingZip = false
                             itemDelegate.externalDragChanged(false)
                             itemDelegate.statusMessage(errMsg)
-                            itemDelegate.alertMessage(errMsg)
+                            itemDelegate.errorMessage(errMsg)
                         },
                         "Could not prepare folder ZIP."
                     )
