@@ -61,14 +61,32 @@ def test_validate_config_normalizes_excluded_extensions() -> None:
     assert validated["preview_shortcut"] == "Ctrl+Space"
 
 
+def test_validate_config_colored_badges_default_and_bool() -> None:
+    assert DEFAULT_CONFIG["colored_badges"] is False
+    assert validate_config({})["colored_badges"] is False
+    assert validate_config({"colored_badges": True})["colored_badges"] is True
+    assert (
+        validate_config({"colored_badges": "yes"})["colored_badges"] is False
+    )
+
+
 def test_save_and_ensure_config_persist_values(isolated_home: Path) -> None:
     ensure_path = ensure_config()
     assert ensure_path.is_file()
 
-    saved = save_config({"max_items": 25, "show_vscode_tab": False})
+    saved = save_config(
+        {
+            "max_items": 25,
+            "show_vscode_tab": False,
+            "colored_badges": True,
+        }
+    )
     assert saved["max_items"] == 25
     assert saved["show_vscode_tab"] is False
+    assert saved["colored_badges"] is True
 
     raw = json.loads(ensure_path.read_text(encoding="utf-8"))
     assert raw["max_items"] == 25
+    assert raw["colored_badges"] is True
     assert load_config()["show_vscode_tab"] is False
+    assert load_config()["colored_badges"] is True

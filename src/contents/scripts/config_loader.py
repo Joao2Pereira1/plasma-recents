@@ -28,6 +28,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "terminal": "",
     "terminal_editor": "",
     "preview_shortcut": "Space",
+    "colored_badges": False,
     "refresh_interval": 0,
 }
 
@@ -69,6 +70,7 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
         "show_directories_tab",
         "show_most_used_tab",
         "show_pinned_tab",
+        "colored_badges",
     ):
         if isinstance(raw.get(bool_key), bool):
             validated[bool_key] = raw[bool_key]

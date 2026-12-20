@@ -69,6 +69,7 @@ PlasmoidItem {
         terminal: "",
         terminal_editor: "",
         preview_shortcut: "Space",
+        colored_badges: false,
         refresh_interval: 0
     })
     property int visibleLimit: 16
@@ -1476,6 +1477,7 @@ PlasmoidItem {
                             isSelected: index === root.selectedIndex
                             isDropTarget: pinnedDropArea.dropTargetPath === model.display_path
                             dropAfterTarget: pinnedDropArea.dropAfterTarget
+                            coloredBadges: Boolean(root.widgetConfig.colored_badges)
                             backendClient: backend
 
                             onSelected: {

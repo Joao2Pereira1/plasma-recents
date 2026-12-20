@@ -30,6 +30,7 @@ Controls.ItemDelegate {
     property bool isSelected: false
     property bool isDropTarget: false
     property bool dropAfterTarget: false
+    property bool coloredBadges: false
     property var backendClient: null
 
     signal selected()
@@ -66,18 +67,50 @@ Controls.ItemDelegate {
         return Kirigami.Theme.positiveTextColor
     }
 
+    function resolveDueBadgeColor(urgency, useColors) {
+        if (urgency === "overdue") return Kirigami.Theme.negativeTextColor
+        if (urgency === "soon") return Kirigami.Theme.neutralTextColor
+        if (useColors) return Kirigami.Theme.highlightColor
+        return Kirigami.Theme.disabledTextColor
+    }
+
     readonly property bool isProjectLike:
         ItemUtils.isFolderKind(itemDelegate.itemKind)
         || ItemUtils.normalizedKind(itemDelegate.itemKind) === "workspace"
+    readonly property color neutralBadgeBase: Kirigami.Theme.textColor
     readonly property color badgeColor:
         categoryColor(itemDelegate.itemPath, itemDelegate.itemKind)
+    readonly property color kindBadgeFill: itemDelegate.coloredBadges
+        ? itemDelegate.transparentColor(itemDelegate.badgeColor, 0.15)
+        : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.08)
+    readonly property color kindBadgeBorder: itemDelegate.coloredBadges
+        ? itemDelegate.transparentColor(itemDelegate.badgeColor, 0.55)
+        : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.24)
+    readonly property color kindBadgeTextColor: itemDelegate.coloredBadges
+        ? itemDelegate.badgeColor
+        : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.72)
+    readonly property color gitBadgeFill: itemDelegate.coloredBadges
+        ? itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.14)
+        : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.08)
+    readonly property color gitBadgeBorder: itemDelegate.coloredBadges
+        ? itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.45)
+        : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.24)
+    readonly property color gitBadgeTextColor: itemDelegate.coloredBadges
+        ? Kirigami.Theme.highlightColor
+        : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.75)
     readonly property var dueInfo: ItemUtils.dueDateBadge(itemDelegate.itemDueDate)
+    readonly property bool isUrgentDue:
+        dueInfo.urgency === "overdue" || dueInfo.urgency === "soon"
     readonly property color dueBadgeColor:
-        dueInfo.urgency === "overdue"
-            ? Kirigami.Theme.negativeTextColor
-            : dueInfo.urgency === "soon"
-                ? Kirigami.Theme.neutralTextColor
-                : Kirigami.Theme.highlightColor
+        resolveDueBadgeColor(dueInfo.urgency, itemDelegate.coloredBadges)
+    readonly property color dueBadgeFill:
+        (itemDelegate.isUrgentDue || itemDelegate.coloredBadges)
+            ? itemDelegate.transparentColor(itemDelegate.dueBadgeColor, 0.18)
+            : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.08)
+    readonly property color dueBadgeBorder:
+        (itemDelegate.isUrgentDue || itemDelegate.coloredBadges)
+            ? itemDelegate.transparentColor(itemDelegate.dueBadgeColor, 0.65)
+            : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.24)
     readonly property color favoriteAccentColor: "#f5b800"
 
     implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -162,10 +195,10 @@ Controls.ItemDelegate {
             }
 
             Rectangle {
-                visible: itemDelegate.isProjectLike
+                visible: itemDelegate.isProjectLike && itemDelegate.coloredBadges
                 Layout.alignment: Qt.AlignVCenter
-                width: 7
-                height: 7
+                implicitWidth: 7
+                implicitHeight: 7
                 radius: 3.5
                 color: itemDelegate.badgeColor
             }
@@ -220,14 +253,8 @@ Controls.ItemDelegate {
                 implicitWidth: dueText.implicitWidth + Kirigami.Units.largeSpacing
                 implicitHeight: dueText.implicitHeight + Kirigami.Units.smallSpacing
                 radius: Kirigami.Units.smallSpacing
-                color: itemDelegate.transparentColor(
-                    itemDelegate.dueBadgeColor,
-                    0.18
-                )
-                border.color: itemDelegate.transparentColor(
-                    itemDelegate.dueBadgeColor,
-                    0.65
-                )
+                color: itemDelegate.dueBadgeFill
+                border.color: itemDelegate.dueBadgeBorder
                 border.width: 1
 
                 PlasmaComponents.Label {
@@ -253,14 +280,8 @@ Controls.ItemDelegate {
                 implicitWidth: gitRow.implicitWidth + Kirigami.Units.smallSpacing * 2
                 implicitHeight: gitBranchLabel.implicitHeight + Kirigami.Units.smallSpacing
                 radius: Kirigami.Units.smallSpacing
-                color: itemDelegate.transparentColor(
-                    Kirigami.Theme.highlightColor,
-                    0.14
-                )
-                border.color: itemDelegate.transparentColor(
-                    Kirigami.Theme.highlightColor,
-                    0.45
-                )
+                color: itemDelegate.gitBadgeFill
+                border.color: itemDelegate.gitBadgeBorder
                 border.width: 1
 
                 RowLayout {
@@ -272,7 +293,7 @@ Controls.ItemDelegate {
                         source: "vcs-branch"
                         implicitWidth: Kirigami.Units.iconSizes.small * 0.8
                         implicitHeight: Kirigami.Units.iconSizes.small * 0.8
-                        color: Kirigami.Theme.highlightColor
+                        color: itemDelegate.gitBadgeTextColor
                     }
 
                     PlasmaComponents.Label {
@@ -280,7 +301,7 @@ Controls.ItemDelegate {
                         text: itemDelegate.itemGitBranch.length > 0
                             ? itemDelegate.itemGitBranch
                             : "git"
-                        color: Kirigami.Theme.highlightColor
+                        color: itemDelegate.gitBadgeTextColor
                         font.bold: true
                         font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.78
                         elide: Text.ElideRight
@@ -294,14 +315,8 @@ Controls.ItemDelegate {
                 implicitWidth: kindText.implicitWidth + Kirigami.Units.largeSpacing
                 implicitHeight: kindText.implicitHeight + Kirigami.Units.smallSpacing
                 radius: Kirigami.Units.smallSpacing
-                color: itemDelegate.transparentColor(
-                    itemDelegate.badgeColor,
-                    0.15
-                )
-                border.color: itemDelegate.transparentColor(
-                    itemDelegate.badgeColor,
-                    0.55
-                )
+                color: itemDelegate.kindBadgeFill
+                border.color: itemDelegate.kindBadgeBorder
                 border.width: 1
 
                 PlasmaComponents.Label {
@@ -311,7 +326,7 @@ Controls.ItemDelegate {
                         itemDelegate.itemPath,
                         itemDelegate.itemKind
                     )
-                    color: itemDelegate.badgeColor
+                    color: itemDelegate.kindBadgeTextColor
                     font.bold: true
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.78
                 }

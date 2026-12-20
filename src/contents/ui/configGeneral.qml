@@ -35,6 +35,7 @@ Controls.ScrollView {
                 pageSizeSpin.value = Number(cfg.page_size) || 16
                 refreshIntervalSpin.value = Number(cfg.refresh_interval) || 0
                 showMissingCheck.checked = Boolean(cfg.show_missing_files)
+                coloredBadgesCheck.checked = Boolean(cfg.colored_badges)
                 showVscodeCheck.checked = cfg.show_vscode_tab !== false
                 showFilesCheck.checked = cfg.show_files_tab !== false
                 showDirsCheck.checked = cfg.show_directories_tab !== false
@@ -90,6 +91,7 @@ Controls.ScrollView {
             page_size: pageSizeSpin.value,
             refresh_interval: refreshIntervalSpin.value,
             show_missing_files: showMissingCheck.checked,
+            colored_badges: coloredBadgesCheck.checked,
             show_vscode_tab: showVscodeCheck.checked,
             show_files_tab: showFilesCheck.checked,
             show_directories_tab: showDirsCheck.checked,
@@ -184,6 +186,13 @@ Controls.ScrollView {
             id: showMissingCheck
             Kirigami.FormData.label: "Missing items:"
             text: "Show items that no longer exist on disk"
+            onToggled: configPage.unsavedChanges = true
+        }
+
+        Controls.CheckBox {
+            id: coloredBadgesCheck
+            Kirigami.FormData.label: "Badges:"
+            text: "Use colored category and project badges"
             onToggled: configPage.unsavedChanges = true
         }
 
