@@ -36,6 +36,14 @@ KNOWN_TERMINALS = (
     "xterm",
 )
 
+PREFERRED_TERMINAL_EDITORS = (
+    "micro",
+    "nvim",
+    "vim",
+    "nano",
+    "vi",
+)
+
 
 def _kde_configured_terminal() -> str | None:
     kdeglobals = xdg_config_home() / "kdeglobals"
@@ -78,6 +86,28 @@ def detect_terminal(configured_terminal: str | None = None) -> str | None:
         resolved = _resolve_executable(candidate)
         if resolved:
             return resolved
+    return None
+
+
+def detect_terminal_editor(
+    configured_editor: str | None = None,
+) -> str | None:
+    """Detect preferred CLI editor (configured path/name or fallback)."""
+    candidates: list[str | None] = [
+        configured_editor,
+        os.environ.get("VISUAL"),
+        os.environ.get("EDITOR"),
+        *PREFERRED_TERMINAL_EDITORS,
+    ]
+    for candidate in candidates:
+        resolved = _resolve_executable(candidate)
+        if resolved:
+            return resolved
+        if isinstance(candidate, str) and candidate.strip():
+            first_token = candidate.strip().split()[0]
+            resolved = _resolve_executable(first_token)
+            if resolved:
+                return resolved
     return None
 
 
@@ -165,3 +195,43 @@ def open_terminal(
         msg = f"Could not start terminal '{terminal_bin}': {exc}"
         log.error(msg)
         return {"ok": False, "error": msg, "command": command}
+
+
+def edit_in_terminal(
+    target_path: str,
+    configured_editor: str | None = None,
+    configured_terminal: str | None = None,
+) -> dict[str, Any]:
+    """Open an existing file directly in a CLI editor inside a terminal."""
+    expanded, validation_error = validate_safe_target_path(target_path)
+    if validation_error or expanded is None:
+        return {"ok": False, "error": validation_error or "No path provided."}
+
+    if not expanded.exists():
+        msg = f"Item no longer exists: {expanded}"
+        log.warning(msg)
+        return {"ok": False, "error": msg, "missing": True}
+
+    if not expanded.is_file():
+        return {
+            "ok": False,
+            "error": "Edit in Terminal is only available for files.",
+        }
+
+    editor_bin = detect_terminal_editor(configured_editor)
+    if not editor_bin:
+        msg = (
+            "No CLI editor found. Configure one in settings or install "
+            "micro, nvim, vim, or nano."
+        )
+        log.warning(msg)
+        return {"ok": False, "error": msg}
+
+    result = open_terminal(
+        str(expanded),
+        exec_command=[editor_bin, str(expanded)],
+        configured_terminal=configured_terminal,
+    )
+    if result.get("ok"):
+        result["editor"] = Path(editor_bin).name
+    return result

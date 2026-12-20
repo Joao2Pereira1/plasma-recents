@@ -40,7 +40,7 @@ from pinned_store import (
     remove_pinned_file,
     reorder_pinned_files,
 )
-from terminal import open_terminal
+from terminal import edit_in_terminal, open_terminal
 from utils.copy_path import (
     copy_file_content_result,
     copy_folder_files_result,
@@ -172,6 +172,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--open-terminal",
         metavar="PATH",
         help="open the target folder or parent directory in a terminal",
+    )
+    parser.add_argument(
+        "--edit-in-terminal",
+        metavar="PATH",
+        help="open a file directly in the configured CLI editor in a terminal",
     )
     parser.add_argument(
         "--app",
@@ -391,6 +396,15 @@ def _dispatch_open_actions(args: argparse.Namespace) -> int | None:
             open_terminal(
                 args.open_terminal,
                 configured_terminal=configured_terminal,
+            )
+        )
+    if args.edit_in_terminal is not None:
+        cfg = load_config()
+        return _emit_result(
+            edit_in_terminal(
+                args.edit_in_terminal,
+                configured_editor=cfg.get("terminal_editor") or None,
+                configured_terminal=cfg.get("terminal") or None,
             )
         )
     return None

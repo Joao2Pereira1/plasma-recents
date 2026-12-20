@@ -26,6 +26,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "show_most_used_tab": True,
     "show_pinned_tab": True,
     "terminal": "",
+    "terminal_editor": "",
     "refresh_interval": 0,
 }
 
@@ -71,7 +72,7 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(raw.get(bool_key), bool):
             validated[bool_key] = raw[bool_key]
 
-    for str_key in ("vscode_db_path", "terminal"):
+    for str_key in ("vscode_db_path", "terminal", "terminal_editor"):
         val = raw.get(str_key)
         if isinstance(val, str):
             validated[str_key] = val.strip()

@@ -42,6 +42,7 @@ Controls.ScrollView {
                 showPinnedCheck.checked = cfg.show_pinned_tab !== false
                 vscodeDbField.text = String(cfg.vscode_db_path || "")
                 terminalField.text = String(cfg.terminal || "")
+                terminalEditorField.text = String(cfg.terminal_editor || "")
 
                 const dirs = Array.isArray(cfg.excluded_directories)
                     ? cfg.excluded_directories
@@ -95,6 +96,7 @@ Controls.ScrollView {
             show_pinned_tab: showPinnedCheck.checked,
             vscode_db_path: vscodeDbField.text.trim(),
             terminal: terminalField.text.trim(),
+            terminal_editor: terminalEditorField.text.trim(),
             excluded_directories: excluded,
             excluded_extensions: excludedExts
         }
@@ -277,6 +279,14 @@ Controls.ScrollView {
             Kirigami.FormData.label: "Preferred terminal:"
             Layout.fillWidth: true
             placeholderText: "Empty = automatic detection (konsole, kitty, …)"
+            onTextEdited: configPage.unsavedChanges = true
+        }
+
+        Controls.TextField {
+            id: terminalEditorField
+            Kirigami.FormData.label: "Preferred CLI editor:"
+            Layout.fillWidth: true
+            placeholderText: "Empty = auto (micro, nvim, vim, nano) or binary path"
             onTextEdited: configPage.unsavedChanges = true
         }
 
