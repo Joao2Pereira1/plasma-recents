@@ -30,6 +30,7 @@ def _empty_history() -> dict[str, Any]:
         "app_usage": {},
         "favorites": [],
         "frecency": {},
+        "aliases": {},
     }
 
 
@@ -47,6 +48,17 @@ def load_history() -> dict[str, Any]:
     app_usage = data.get("app_usage")
     favorites = data.get("favorites")
     frecency = data.get("frecency")
+    raw_aliases = data.get("aliases")
+    aliases: dict[str, str] = {}
+    if isinstance(raw_aliases, dict):
+        for raw_path, raw_alias in raw_aliases.items():
+            if (
+                isinstance(raw_path, str)
+                and raw_path.strip()
+                and isinstance(raw_alias, str)
+                and raw_alias.strip()
+            ):
+                aliases[normalize_local_path(raw_path)] = raw_alias.strip()
 
     return {
         "app_usage": app_usage if isinstance(app_usage, dict) else {},
@@ -56,6 +68,7 @@ def load_history() -> dict[str, Any]:
             else []
         ),
         "frecency": frecency if isinstance(frecency, dict) else {},
+        "aliases": aliases,
     }
 
 
@@ -281,3 +294,48 @@ def build_most_used_items(
         reverse=True,
     )
     return ranked[:limit]
+
+
+def set_item_alias(path: str, alias: str) -> dict[str, Any]:
+    """Set or clear a custom display alias for a local path in history.json."""
+    if not isinstance(path, str) or not path.strip():
+        return {"ok": False, "error": "No path provided."}
+
+    normalized = normalize_local_path(path)
+    cleaned_alias = alias.strip() if isinstance(alias, str) else ""
+    history = load_history()
+    aliases = dict(history.get("aliases", {}))
+
+    if cleaned_alias:
+        aliases[normalized] = cleaned_alias
+    else:
+        aliases.pop(normalized, None)
+
+    history["aliases"] = aliases
+    save_history(history)
+    return {
+        "ok": True,
+        "path": normalized,
+        "alias": cleaned_alias,
+        "aliases": aliases,
+    }
+
+
+def apply_aliases(
+    items: list[dict[str, Any]],
+    aliases: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Apply user-defined display aliases to items while keeping real names."""
+    result: list[dict[str, Any]] = []
+    for item in items:
+        copy_item = dict(item)
+        raw_path = str(copy_item.get("path", ""))
+        original_name = str(copy_item.get("name", ""))
+        copy_item["original_name"] = original_name
+        norm = normalize_local_path(raw_path) if raw_path else ""
+        alias = aliases.get(norm, "") if norm else ""
+        copy_item["alias"] = alias
+        if alias:
+            copy_item["name"] = alias
+        result.append(copy_item)
+    return result

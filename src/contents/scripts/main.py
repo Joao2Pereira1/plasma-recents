@@ -20,9 +20,11 @@ from config_loader import (
     save_config,
 )
 from history import (
+    apply_aliases,
     apply_favorites,
     build_most_used_items,
     load_history,
+    set_item_alias,
     toggle_favorite,
 )
 from logger import log
@@ -39,6 +41,7 @@ from pinned_store import (
     list_pinned_items,
     remove_pinned_file,
     reorder_pinned_files,
+    update_pinned_meta,
 )
 from terminal import edit_in_terminal, open_terminal
 from utils.copy_path import (
@@ -245,6 +248,34 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="JSON",
         help="save a JSON array with the complete pinned order",
     )
+    parser.add_argument(
+        "--set-alias",
+        metavar="PATH",
+        help="set or clear a custom display alias for a path",
+    )
+    parser.add_argument(
+        "--alias",
+        default="",
+        metavar="NAME",
+        help="display alias to use with --set-alias (empty clears alias)",
+    )
+    parser.add_argument(
+        "--update-pinned-meta",
+        metavar="PATH",
+        help="update note and/or due_date metadata for a pinned item",
+    )
+    parser.add_argument(
+        "--note",
+        default=None,
+        metavar="TEXT",
+        help="short note to associate with --update-pinned-meta",
+    )
+    parser.add_argument(
+        "--due-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="optional due date (YYYY-MM-DD) for --update-pinned-meta",
+    )
     return parser
 
 
@@ -381,6 +412,16 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
                 {"ok": False, "error": f"Invalid pinned order JSON: {exc}"}
             )
         return _emit_result(reorder_pinned_files(paths))
+    if args.set_alias is not None:
+        return _emit_result(set_item_alias(args.set_alias, args.alias))
+    if args.update_pinned_meta is not None:
+        return _emit_result(
+            update_pinned_meta(
+                args.update_pinned_meta,
+                note=args.note,
+                due_date=args.due_date,
+            )
+        )
     return None
 
 
@@ -443,6 +484,7 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
 
     history = load_history()
     favorites = history["favorites"]
+    aliases = history.get("aliases", {})
     vscode_items = apply_favorites(
         vscode_items,
         favorites,
@@ -469,14 +511,22 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         "ok": len(vscode_errors) == 0 or len(vscode_items) > 0,
         "config": config,
         "configPath": str(config_path()),
-        "vscode": enrich_items_with_git(vscode_items),
-        "recent_files": _add_local_file_urls(recent_files),
-        "recent_dirs": enrich_items_with_git(
-            [{**item, "kind": "folder"} for item in recent_dirs]
+        "vscode": apply_aliases(enrich_items_with_git(vscode_items), aliases),
+        "recent_files": apply_aliases(
+            _add_local_file_urls(recent_files), aliases
         ),
-        "most_used": enrich_items_with_git(most_used),
-        "pinned": enrich_items_with_git(list_pinned_items()),
+        "recent_dirs": apply_aliases(
+            enrich_items_with_git(
+                [{**item, "kind": "folder"} for item in recent_dirs]
+            ),
+            aliases,
+        ),
+        "most_used": apply_aliases(enrich_items_with_git(most_used), aliases),
+        "pinned": apply_aliases(
+            enrich_items_with_git(list_pinned_items()), aliases
+        ),
         "favorites": favorites,
+        "aliases": aliases,
         "errors": vscode_errors,
     }
 

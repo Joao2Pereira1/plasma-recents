@@ -20,7 +20,12 @@ def test_load_history_preserves_invalid_json(isolated_home: Path) -> None:
     path.write_text("{corrupt", encoding="utf-8")
 
     data = load_history()
-    assert data == {"app_usage": {}, "favorites": [], "frecency": {}}
+    assert data == {
+        "app_usage": {},
+        "favorites": [],
+        "frecency": {},
+        "aliases": {},
+    }
     assert path.read_text(encoding="utf-8") == "{corrupt"
 
 
