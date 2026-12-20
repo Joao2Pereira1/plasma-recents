@@ -10,6 +10,7 @@ from pinned_store import (
     pinned_files_path,
     remove_pinned_file,
     reorder_pinned_files,
+    update_pinned_meta,
 )
 
 
@@ -78,3 +79,35 @@ def test_legacy_string_list_and_reordering(
     good_order = reorder_pinned_files([str(file_b), str(file_a)])
     assert good_order["ok"] is True
     assert load_pinned_files() == [str(file_b), str(file_a)]
+
+
+def test_update_pinned_meta_validates_due_date_and_survives_reorder(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    doc = tmp_path / "guiao.pdf"
+    other = tmp_path / "notes.txt"
+    doc.write_text("%PDF", encoding="utf-8")
+    other.write_text("n", encoding="utf-8")
+
+    add_pinned_file(str(doc))
+    add_pinned_file(str(other))
+
+    bad_date = update_pinned_meta(str(doc), note="x", due_date="20/12/2026")
+    assert bad_date["ok"] is False
+    assert "yyyy-mm-dd" in bad_date["error"].lower()
+
+    updated = update_pinned_meta(
+        str(doc), note="rever parte 2 / conta jp", due_date="2026-12-25"
+    )
+    assert updated["ok"] is True
+    assert updated["note"] == "rever parte 2 / conta jp"
+    assert updated["due_date"] == "2026-12-25"
+
+    reorder_pinned_files([str(other), str(doc)])
+    items = list_pinned_items()
+    assert items[1]["path"] == str(doc)
+    assert items[1]["note"] == "rever parte 2 / conta jp"
+    assert items[1]["due_date"] == "2026-12-25"
+
+    missing_item = update_pinned_meta(str(tmp_path / "not-pinned.txt"), note="a")
+    assert missing_item["ok"] is False

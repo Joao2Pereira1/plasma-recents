@@ -192,3 +192,44 @@ def test_edit_in_terminal_cli(
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["editor"] == "micro"
+
+
+def test_alias_and_pinned_meta_cli(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    proj = tmp_path / "codebase"
+    proj.mkdir()
+
+    assert main(["--add-pinned", str(proj)]) == 0
+    capsys.readouterr()
+
+    assert main(["--set-alias", str(proj), "--alias", "My Project"]) == 0
+    alias_res = json.loads(capsys.readouterr().out)
+    assert alias_res["ok"] is True
+    assert alias_res["alias"] == "My Project"
+
+    assert (
+        main(
+            [
+                "--update-pinned-meta",
+                str(proj),
+                "--note",
+                "conta jp",
+                "--due-date",
+                "2026-12-30",
+            ]
+        )
+        == 0
+    )
+    meta_res = json.loads(capsys.readouterr().out)
+    assert meta_res["ok"] is True
+    assert meta_res["note"] == "conta jp"
+    assert meta_res["due_date"] == "2026-12-30"
+
+    assert main([]) == 0
+    default_payload = json.loads(capsys.readouterr().out)
+    pinned_item = default_payload["pinned"][0]
+    assert pinned_item["name"] == "My Project"
+    assert pinned_item["original_name"] == "codebase"
+    assert pinned_item["note"] == "conta jp"
+    assert pinned_item["due_date"] == "2026-12-30"

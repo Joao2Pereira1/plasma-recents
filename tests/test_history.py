@@ -113,3 +113,29 @@ def test_frecency_scoring_and_most_used(tmp_path: Path) -> None:
     assert [item["path"] for item in ranked] == [str(file_a), str(file_b)]
     persisted = json.loads(json.dumps(ranked))
     assert len(persisted) == 2
+
+
+def test_set_and_apply_item_aliases(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    from history import apply_aliases, set_item_alias
+
+    proj = tmp_path / "codebase"
+    proj.mkdir()
+
+    res = set_item_alias(str(proj), "Projeto Principal")
+    assert res["ok"] is True
+    assert res["alias"] == "Projeto Principal"
+
+    items = apply_aliases(
+        [{"name": "codebase", "path": str(proj)}],
+        load_history()["aliases"],
+    )
+    assert items[0]["name"] == "Projeto Principal"
+    assert items[0]["original_name"] == "codebase"
+    assert items[0]["alias"] == "Projeto Principal"
+
+    cleared = set_item_alias(str(proj), "")
+    assert cleared["ok"] is True
+    assert cleared["alias"] == ""
+    assert load_history()["aliases"] == {}
