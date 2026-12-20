@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from logger import log
+from utils.git_info import detect_git_branch
 from utils.storage import (
     normalize_local_path,
     read_json_file,
@@ -68,6 +69,11 @@ def list_pinned_items() -> list[dict[str, Any]]:
         target = Path(pinned_path)
         kind = pinned_entry["kind"]
         exists = target.is_file() if kind == "file" else target.is_dir()
+        is_git, git_branch = (
+            detect_git_branch(pinned_path)
+            if kind == "folder" and exists
+            else (False, "")
+        )
         items.append(
             {
                 "name": target.name or pinned_path,
@@ -77,6 +83,8 @@ def list_pinned_items() -> list[dict[str, Any]]:
                 "exists": exists,
                 "favorite": False,
                 "timestamp": 0,
+                "is_git": is_git,
+                "git_branch": git_branch,
             }
         )
     return items

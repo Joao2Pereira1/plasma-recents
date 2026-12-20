@@ -47,6 +47,7 @@ from utils.copy_path import (
     copy_path_result,
 )
 from utils.drag_export import cleanup_drag_export, create_folder_zip
+from utils.git_info import enrich_items_with_git
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items, inspect_databases
 from xbel_logic.extract_items import get_xbel_recent_items
@@ -454,11 +455,13 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         "ok": len(vscode_errors) == 0 or len(vscode_items) > 0,
         "config": config,
         "configPath": str(config_path()),
-        "vscode": vscode_items,
+        "vscode": enrich_items_with_git(vscode_items),
         "recent_files": _add_local_file_urls(recent_files),
-        "recent_dirs": recent_dirs,
-        "most_used": most_used,
-        "pinned": list_pinned_items(),
+        "recent_dirs": enrich_items_with_git(
+            [{**item, "kind": "folder"} for item in recent_dirs]
+        ),
+        "most_used": enrich_items_with_git(most_used),
+        "pinned": enrich_items_with_git(list_pinned_items()),
         "favorites": favorites,
         "errors": vscode_errors,
     }
