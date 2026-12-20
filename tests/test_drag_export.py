@@ -87,3 +87,50 @@ def test_cleanup_stale_exports_removes_expired_only(
     cleanup_stale_exports(export_directory())
     assert not old_dir.exists()
     assert fresh_dir.exists()
+
+
+def test_create_folder_zip_uses_zip_stored_and_restrictive_permissions(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    proj = tmp_path / "fast_proj"
+    proj.mkdir()
+    (proj / "data.txt").write_text("hello world\n", encoding="utf-8")
+
+    result = create_folder_zip(str(proj))
+    assert result["ok"] is True
+    assert result["file_count"] == 1
+    assert result["bytes"] == len("hello world\n")
+
+    archive_path = Path(result["path"])
+    assert (export_directory().stat().st_mode & 0o777) == 0o700
+    assert (archive_path.parent.stat().st_mode & 0o777) == 0o700
+    assert (archive_path.stat().st_mode & 0o777) == 0o600
+
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        info = zf.getinfo("fast_proj/data.txt")
+        assert info.compress_type == zipfile.ZIP_STORED
+
+
+def test_create_folder_zip_enforces_file_and_size_limits_and_cleans_up(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    many_files = tmp_path / "many"
+    many_files.mkdir()
+    for idx in range(4):
+        (many_files / f"f{idx}.txt").write_text("a", encoding="utf-8")
+
+    res_files = create_folder_zip(str(many_files), max_files=3)
+    assert res_files["ok"] is False
+    assert res_files.get("limit_exceeded") is True
+    assert "3 files" in res_files["error"]
+    assert list(export_directory().iterdir()) == []
+
+    large_dir = tmp_path / "large"
+    large_dir.mkdir()
+    (large_dir / "big.bin").write_bytes(b"x" * 2048)
+
+    res_bytes = create_folder_zip(str(large_dir), max_bytes=1024)
+    assert res_bytes["ok"] is False
+    assert res_bytes.get("limit_exceeded") is True
+    assert "size limit" in res_bytes["error"].lower()
+    assert list(export_directory().iterdir()) == []
