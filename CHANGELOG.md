@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-22
+
+### Fixed
+
+* **Bounded Log Rotation (`logger.py`)**: Configured `RotatingFileHandler` with `maxBytes=2 MB` and `backupCount=3` (~8 MB total cap), fixing unbounded log growth caused by `backupCount=0` never rotating in Python's stdlib. Also added `delay=True`, `propagate=False`, and an optional `RECENTS_TRACKER_LOG_LEVEL` environment variable override (default `INFO`).
+* **Eliminated Per-Refresh Log Spam**: Demoted repetitive unavailable XBEL path warnings (`xbel_logic/extract_items.py`), blacklisted VS Code path entries (`vscode_logic/extract_items.py`), routine CLI invocations (`main.py`), and explicit DB overrides (`database_locator.py`) to `DEBUG` with lazy `%s` formatting, preventing log and `plasmashell` stderr flooding.
+* Preserved custom display aliases in Pinned CLI responses (`--add-pinned`, `--remove-pinned`, `--reorder-pinned`, `--update-pinned-meta`).
+
+### Improved
+
+* **Optimistic In-Memory UI Updates (`main.qml`, `itemUtils.js`)**: Favoriting, pinning/unpinning, renaming aliases, editing Pinned notes/deadlines, and reordering Pinned items now update immediately in memory without triggering a full backend refresh, with automatic rollback on error and versioned sync for rapid clicks.
+* **Neutral Badges by Default (`colored_badges`)**: Switched category, project, and Git branch badges to subtle theme-neutral tones by default while keeping critical semantic alerts (`NOT FOUND`, overdue/soon deadlines). Colorful badges remain opt-in via `colored_badges` in `config.json` and Plasma Settings.
+* Added automated tests for log rotation bounds, XBEL unavailable-path logging, `colored_badges` validation, and Pinned alias preservation (`tests/test_logger.py`, `tests/test_xbel_extract.py`, `tests/test_config_loader.py`, `tests/test_main_cli.py`).
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
