@@ -564,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
 
     try:
-        log.info(f"Executing CLI command with arguments: {argv}")
+        log.debug("Executing CLI command with arguments: %s", argv)
         for dispatcher in (
             _dispatch_utility_actions,
             _dispatch_app_actions,

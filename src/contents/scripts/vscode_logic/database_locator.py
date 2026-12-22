@@ -210,9 +210,9 @@ def db_candidates(force_refresh: bool = False) -> list[tuple[str, Path]]:
     explicit_db = os.environ.get("VSCODE_RECENTS_DB")
 
     if explicit_db:
-        log.info(
-            "Using explicit database override from env: "
-            f"{explicit_db}"
+        log.debug(
+            "Using explicit database override from env: %s",
+            explicit_db,
         )
         candidates.append(("explicit env", Path(explicit_db).expanduser()))
 

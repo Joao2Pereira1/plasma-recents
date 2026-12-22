@@ -103,6 +103,7 @@ def _read_xbel_candidates(
             for idx, bm in enumerate(bookmarks)
         ]
         indexed.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        skipped_unavailable = 0
 
         for timestamp, _idx, bookmark in indexed:
             href = bookmark.get("href")
@@ -185,9 +186,15 @@ def _read_xbel_candidates(
                         }
                     )
             else:
-                log.warning(f"Skipping unavailable path: {absolute_path}")
+                skipped_unavailable += 1
+                log.debug("Skipping unavailable path: %s", absolute_path)
+
+        if skipped_unavailable > 0:
+            log.debug(
+                "Skipped %d unavailable XBEL paths.", skipped_unavailable
+            )
     except (ET.ParseError, OSError) as exc:
-        log.warning(f"Failed to parse XBEL file: {exc}")
+        log.warning("Failed to parse XBEL file: %s", exc)
 
     return files, dirs
 

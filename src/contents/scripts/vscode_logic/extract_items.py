@@ -113,9 +113,10 @@ def item_from_entry(
     if is_path_blacklisted(expanded, excluded_directories) or (
         kind == "file" and is_extension_excluded(expanded, excluded_extensions)
     ):
-        log.info(
-            f"Skipping blacklisted path extracted from {source}: "
-            f"'{expanded}'"
+        log.debug(
+            "Skipping blacklisted path extracted from %s: '%s'",
+            source,
+            expanded,
         )
         return None
 

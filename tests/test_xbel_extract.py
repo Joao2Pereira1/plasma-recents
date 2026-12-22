@@ -1,9 +1,11 @@
 """Tests for xbel_logic.extract_items."""
 
+import logging
 from pathlib import Path
 
 import pytest
 
+from logger import log as tracker_log
 from xbel_logic.extract_items import get_xbel_recent_items
 
 
@@ -140,3 +142,48 @@ def test_xbel_sorts_by_timestamp_and_deduplicates_symlinks(
     assert len(all_files) == 2
     assert len(all_dirs) == 1
     assert all_dirs[0]["path"] == str(short_link)
+
+
+def test_xbel_unavailable_paths_log_debug_only(
+    isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing_path = isolated_home / "Projects" / "removed_doc.pdf"
+    xbel_dir = isolated_home / ".local" / "share"
+    xbel_dir.mkdir(parents=True)
+    xbel_file = xbel_dir / "recently-used.xbel"
+    xbel_file.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<xbel version="1.0">
+  <bookmark href="{missing_path.as_uri()}"
+            modified="2026-12-20T10:00:00Z"/>
+</xbel>
+""",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "xbel_logic.extract_items.is_path_blacklisted",
+        lambda _path, _excluded=None: False,
+    )
+
+    records: list[logging.LogRecord] = []
+
+    class _RecordCollector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    collector = _RecordCollector(level=logging.DEBUG)
+    tracker_log.addHandler(collector)
+    try:
+        files, dirs = get_xbel_recent_items(limit=10, include_missing=False)
+    finally:
+        tracker_log.removeHandler(collector)
+
+    assert files == []
+    assert dirs == []
+    assert all(record.levelno < logging.WARNING for record in records)
+    assert any(
+        record.levelno == logging.DEBUG
+        and "Skipping unavailable path" in record.getMessage()
+        for record in records
+    )
