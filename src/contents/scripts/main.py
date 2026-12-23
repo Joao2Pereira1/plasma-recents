@@ -22,9 +22,11 @@ from config_loader import (
 from history import (
     apply_aliases,
     apply_favorites,
+    apply_notes,
     build_most_used_items,
     load_history,
     set_item_alias,
+    set_item_note,
     toggle_favorite,
 )
 from logger import log
@@ -266,6 +268,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="display alias to use with --set-alias (empty clears alias)",
     )
     parser.add_argument(
+        "--set-note",
+        metavar="PATH",
+        help="set or clear a note and/or due_date for any local item",
+    )
+    parser.add_argument(
         "--update-pinned-meta",
         metavar="PATH",
         help="update note and/or due_date metadata for a pinned item",
@@ -274,13 +281,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--note",
         default=None,
         metavar="TEXT",
-        help="short note to associate with --update-pinned-meta",
+        help="short note to associate with --set-note / --update-pinned-meta",
     )
     parser.add_argument(
         "--due-date",
         default=None,
         metavar="YYYY-MM-DD",
-        help="optional due date (YYYY-MM-DD) for --update-pinned-meta",
+        help="optional due date (YYYY-MM-DD) for --set-note",
     )
     return parser
 
@@ -389,13 +396,17 @@ def _dispatch_config_actions(args: argparse.Namespace) -> int | None:
     return None
 
 
-def _with_pinned_aliases(result: dict[str, Any]) -> dict[str, Any]:
-    """Attach persisted user aliases to any pinned list in a CLI result."""
+def _with_pinned_metadata(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach persisted aliases and notes to any pinned list in a result."""
     pinned = result.get("pinned")
     if isinstance(pinned, list):
-        aliases = load_history().get("aliases", {})
+        history = load_history()
+        aliases = history.get("aliases", {})
+        notes = history.get("notes", {})
         result = dict(result)
-        result["pinned"] = apply_aliases(pinned, aliases)
+        result["pinned"] = apply_notes(
+            apply_aliases(pinned, aliases), notes
+        )
     return result
 
 
@@ -407,12 +418,16 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
         errors = [
             result.get("error") for result in results if not result.get("ok")
         ]
-        aliases = load_history().get("aliases", {})
+        history = load_history()
+        aliases = history.get("aliases", {})
+        notes = history.get("notes", {})
         payload: dict[str, Any] = {
             "ok": not errors,
             "added_count": sum(1 for res in results if res.get("added")),
             "errors": errors,
-            "pinned": apply_aliases(list_pinned_items(), aliases),
+            "pinned": apply_notes(
+                apply_aliases(list_pinned_items(), aliases), notes
+            ),
         }
         if len(results) == 1:
             payload["path"] = results[0].get("path", "")
@@ -423,7 +438,7 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
         return 0 if not errors else 1
     if args.remove_pinned is not None:
         return _emit_result(
-            _with_pinned_aliases(remove_pinned_file(args.remove_pinned))
+            _with_pinned_metadata(remove_pinned_file(args.remove_pinned))
         )
     if args.reorder_pinned is not None:
         try:
@@ -433,20 +448,37 @@ def _dispatch_pinned_actions(args: argparse.Namespace) -> int | None:
                 {"ok": False, "error": f"Invalid pinned order JSON: {exc}"}
             )
         return _emit_result(
-            _with_pinned_aliases(reorder_pinned_files(paths))
+            _with_pinned_metadata(reorder_pinned_files(paths))
         )
     if args.set_alias is not None:
         return _emit_result(set_item_alias(args.set_alias, args.alias))
-    if args.update_pinned_meta is not None:
-        return _emit_result(
-            _with_pinned_aliases(
-                update_pinned_meta(
-                    args.update_pinned_meta,
-                    note=args.note,
-                    due_date=args.due_date,
-                )
-            )
+    if args.set_note is not None:
+        note_res = set_item_note(
+            args.set_note,
+            note=args.note,
+            due_date=args.due_date,
         )
+        if note_res.get("ok"):
+            # Keep legacy pinned.json metadata in sync if the item is pinned.
+            update_pinned_meta(
+                args.set_note,
+                note=note_res.get("note", ""),
+                due_date=note_res.get("due_date", ""),
+            )
+        return _emit_result(note_res)
+    if args.update_pinned_meta is not None:
+        pinned_res = update_pinned_meta(
+            args.update_pinned_meta,
+            note=args.note,
+            due_date=args.due_date,
+        )
+        if pinned_res.get("ok"):
+            set_item_note(
+                args.update_pinned_meta,
+                note=pinned_res.get("note", ""),
+                due_date=pinned_res.get("due_date", ""),
+            )
+        return _emit_result(_with_pinned_metadata(pinned_res))
     return None
 
 
@@ -510,6 +542,23 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
     history = load_history()
     favorites = history["favorites"]
     aliases = history.get("aliases", {})
+    notes: dict[str, dict[str, str]] = dict(history.get("notes", {}))
+    pinned_raw = list_pinned_items()
+    # Surface legacy pinned.json notes/deadlines across all tabs too.
+    for entry in pinned_raw:
+        entry_path = str(entry.get("path", ""))
+        entry_note = str(entry.get("note", ""))
+        entry_due = str(entry.get("due_date", ""))
+        if (
+            entry_path
+            and (entry_note or entry_due)
+            and entry_path not in notes
+        ):
+            notes[entry_path] = {
+                "note": entry_note,
+                "due_date": entry_due,
+            }
+
     vscode_items = apply_favorites(
         vscode_items,
         favorites,
@@ -536,22 +585,34 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         "ok": len(vscode_errors) == 0 or len(vscode_items) > 0,
         "config": config,
         "configPath": str(config_path()),
-        "vscode": apply_aliases(enrich_items_with_git(vscode_items), aliases),
-        "recent_files": apply_aliases(
-            _add_local_file_urls(recent_files), aliases
+        "vscode": apply_notes(
+            apply_aliases(enrich_items_with_git(vscode_items), aliases),
+            notes,
         ),
-        "recent_dirs": apply_aliases(
-            enrich_items_with_git(
-                [{**item, "kind": "folder"} for item in recent_dirs]
+        "recent_files": apply_notes(
+            apply_aliases(_add_local_file_urls(recent_files), aliases),
+            notes,
+        ),
+        "recent_dirs": apply_notes(
+            apply_aliases(
+                enrich_items_with_git(
+                    [{**item, "kind": "folder"} for item in recent_dirs]
+                ),
+                aliases,
             ),
-            aliases,
+            notes,
         ),
-        "most_used": apply_aliases(enrich_items_with_git(most_used), aliases),
-        "pinned": apply_aliases(
-            enrich_items_with_git(list_pinned_items()), aliases
+        "most_used": apply_notes(
+            apply_aliases(enrich_items_with_git(most_used), aliases),
+            notes,
+        ),
+        "pinned": apply_notes(
+            apply_aliases(enrich_items_with_git(pinned_raw), aliases),
+            notes,
         ),
         "favorites": favorites,
         "aliases": aliases,
+        "notes": notes,
         "errors": vscode_errors,
     }
 

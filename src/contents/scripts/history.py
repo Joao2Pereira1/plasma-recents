@@ -2,6 +2,7 @@
 
 """Widget-owned persistent history: favorites, app usage, and frecency."""
 
+from datetime import date
 import math
 import os
 from pathlib import Path
@@ -31,7 +32,23 @@ def _empty_history() -> dict[str, Any]:
         "favorites": [],
         "frecency": {},
         "aliases": {},
+        "notes": {},
     }
+
+
+def _validate_due_date(raw_due: Any) -> tuple[str, str | None]:
+    if raw_due is None:
+        return "", None
+    if not isinstance(raw_due, str):
+        return "", "Invalid due date format (expected YYYY-MM-DD)."
+    cleaned = raw_due.strip()
+    if not cleaned:
+        return "", None
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError:
+        return "", "Invalid due date format (expected YYYY-MM-DD)."
+    return parsed.isoformat(), None
 
 
 def load_history() -> dict[str, Any]:
@@ -60,6 +77,29 @@ def load_history() -> dict[str, Any]:
             ):
                 aliases[normalize_local_path(raw_path)] = raw_alias.strip()
 
+    raw_notes = data.get("notes")
+    notes: dict[str, dict[str, str]] = {}
+    if isinstance(raw_notes, dict):
+        for raw_path, raw_meta in raw_notes.items():
+            if (
+                not isinstance(raw_path, str)
+                or not raw_path.strip()
+                or not isinstance(raw_meta, dict)
+            ):
+                continue
+            raw_note = raw_meta.get("note", "")
+            note_text = raw_note.strip() if isinstance(raw_note, str) else ""
+            due_date, due_err = _validate_due_date(
+                raw_meta.get("due_date", "")
+            )
+            if due_err:
+                due_date = ""
+            if note_text or due_date:
+                notes[normalize_local_path(raw_path)] = {
+                    "note": note_text,
+                    "due_date": due_date,
+                }
+
     return {
         "app_usage": app_usage if isinstance(app_usage, dict) else {},
         "favorites": (
@@ -69,6 +109,7 @@ def load_history() -> dict[str, Any]:
         ),
         "frecency": frecency if isinstance(frecency, dict) else {},
         "aliases": aliases,
+        "notes": notes,
     }
 
 
@@ -337,5 +378,68 @@ def apply_aliases(
         copy_item["alias"] = alias
         if alias:
             copy_item["name"] = alias
+        result.append(copy_item)
+    return result
+
+
+def set_item_note(
+    path: str,
+    note: str | None = None,
+    due_date: str | None = None,
+) -> dict[str, Any]:
+    """Set or clear a short note and optional due_date for any local path."""
+    if not isinstance(path, str) or not path.strip():
+        return {"ok": False, "error": "No path provided."}
+
+    normalized = normalize_local_path(path)
+    history = load_history()
+    notes = dict(history.get("notes", {}))
+    existing = notes.get(normalized, {})
+
+    next_note = str(existing.get("note", ""))
+    next_due = str(existing.get("due_date", ""))
+
+    if due_date is not None:
+        validated_due, err = _validate_due_date(due_date)
+        if err:
+            return {"ok": False, "error": err}
+        next_due = validated_due
+
+    if note is not None:
+        next_note = note.strip() if isinstance(note, str) else ""
+
+    if next_note or next_due:
+        notes[normalized] = {"note": next_note, "due_date": next_due}
+    else:
+        notes.pop(normalized, None)
+
+    history["notes"] = notes
+    save_history(history)
+    return {
+        "ok": True,
+        "path": normalized,
+        "note": next_note,
+        "due_date": next_due,
+        "notes": notes,
+    }
+
+
+def apply_notes(
+    items: list[dict[str, Any]],
+    notes: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Attach persisted note and due_date metadata to item dicts."""
+    result: list[dict[str, Any]] = []
+    for item in items:
+        copy_item = dict(item)
+        raw_path = str(copy_item.get("path", ""))
+        norm = normalize_local_path(raw_path) if raw_path else ""
+        entry = notes.get(norm) if norm else None
+        if isinstance(entry, dict):
+            copy_item["note"] = str(entry.get("note", ""))
+            copy_item["due_date"] = str(entry.get("due_date", ""))
+        else:
+            copy_item["note"] = str(copy_item.get("note", ""))
+            copy_item["due_date"] = str(copy_item.get("due_date", ""))
         result.append(copy_item)
     return result
