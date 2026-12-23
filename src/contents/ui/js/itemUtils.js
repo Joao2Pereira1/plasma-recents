@@ -39,6 +39,10 @@ const PROJECT_PALETTE = [
     "#f39c12",
     "#5c7cfa"
 ]
+const MONTH_SHORT_NAMES = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+]
 
 // Extensible synonym tables (PT + EN) for structured search filters.
 const TYPE_FILTER_ALIASES = {
@@ -207,37 +211,92 @@ function projectAccentColor(path) {
     return PROJECT_PALETTE[hash % PROJECT_PALETTE.length]
 }
 
-function dueDateBadge(dueDateStr) {
+function isValidCalendarDate(year, month, day) {
+    if (year < 1970 || year > 2199) return false
+    if (month < 1 || month > 12 || day < 1 || day > 31) return false
+    const check = new Date(Date.UTC(year, month - 1, day))
+    return check.getUTCFullYear() === year
+        && (check.getUTCMonth() + 1) === month
+        && check.getUTCDate() === day
+}
+
+function padTwoDigits(num) {
+    return num < 10 ? "0" + String(num) : String(num)
+}
+
+function formatIsoDate(year, month, day) {
+    return String(year) + "-" + padTwoDigits(month) + "-" + padTwoDigits(day)
+}
+
+function relativeIsoDate(offsetDays, nowDate) {
+    const base = nowDate ? new Date(nowDate.getTime()) : new Date()
+    const targetUtc = new Date(
+        Date.UTC(
+            base.getFullYear(),
+            base.getMonth(),
+            base.getDate() + Number(offsetDays || 0)
+        )
+    )
+    return formatIsoDate(
+        targetUtc.getUTCFullYear(),
+        targetUtc.getUTCMonth() + 1,
+        targetUtc.getUTCDate()
+    )
+}
+
+function dueDateBadge(dueDateStr, nowDate) {
     const clean = String(dueDateStr || "").trim()
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-        return { visible: false, label: "", urgency: "normal", tooltip: "" }
+        return {
+            visible: false,
+            label: "",
+            shortDate: "",
+            countdown: "",
+            urgency: "normal",
+            tooltip: ""
+        }
     }
     const parts = clean.split("-")
-    const dueUtc = Date.UTC(
-        Number(parts[0]),
-        Number(parts[1]) - 1,
-        Number(parts[2])
-    )
-    const now = new Date()
+    const year = Number(parts[0])
+    const month = Number(parts[1])
+    const day = Number(parts[2])
+    if (!isValidCalendarDate(year, month, day)) {
+        return {
+            visible: false,
+            label: "",
+            shortDate: "",
+            countdown: "",
+            urgency: "normal",
+            tooltip: ""
+        }
+    }
+    const dueUtc = Date.UTC(year, month - 1, day)
+    const now = nowDate || new Date()
     const todayUtc = Date.UTC(
         now.getFullYear(),
         now.getMonth(),
         now.getDate()
     )
     const days = Math.round((dueUtc - todayUtc) / 86400000)
+    const shortDate = String(day) + " " + MONTH_SHORT_NAMES[month - 1]
 
     if (days < 0) {
+        const overdueText = "Overdue " + Math.abs(days) + "d"
         return {
             visible: true,
-            label: "Overdue " + Math.abs(days) + "d",
+            label: shortDate + " - " + overdueText,
+            shortDate: shortDate,
+            countdown: overdueText,
             urgency: "overdue",
-            tooltip: "Due: " + clean
+            tooltip: "Overdue by " + Math.abs(days) + "d (" + clean + ")"
         }
     }
     if (days === 0) {
         return {
             visible: true,
-            label: "Today",
+            label: shortDate + " - Today",
+            shortDate: shortDate,
+            countdown: "Today",
             urgency: "soon",
             tooltip: "Due today (" + clean + ")"
         }
@@ -245,17 +304,91 @@ function dueDateBadge(dueDateStr) {
     if (days === 1) {
         return {
             visible: true,
-            label: "1d",
+            label: shortDate + " - 1d",
+            shortDate: shortDate,
+            countdown: "1d",
             urgency: "soon",
             tooltip: "Due tomorrow (" + clean + ")"
         }
     }
+    const countdownText = days + "d"
     return {
         visible: true,
-        label: days + "d",
+        label: shortDate + " - " + countdownText,
+        shortDate: shortDate,
+        countdown: countdownText,
         urgency: days <= 3 ? "soon" : "normal",
         tooltip: "Due in " + days + " days (" + clean + ")"
     }
+}
+
+function parseFlexibleDateInput(rawInput, nowDate) {
+    const clean = String(rawInput || "").trim()
+    if (!clean) {
+        return { valid: true, iso: "", preview: "", error: "" }
+    }
+
+    const now = nowDate || new Date()
+    const todayYear = now.getFullYear()
+    const todayMonth = now.getMonth() + 1
+    const todayDay = now.getDate()
+    const todayUtc = Date.UTC(todayYear, todayMonth - 1, todayDay)
+
+    let year = 0
+    let month = 0
+    let day = 0
+
+    const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(clean)
+    const dayMonthMatch = /^(\d{1,2})[-/](\d{1,2})$/.exec(clean)
+    const dayOnlyMatch = /^(\d{1,2})$/.exec(clean)
+
+    if (isoMatch) {
+        year = Number(isoMatch[1])
+        month = Number(isoMatch[2])
+        day = Number(isoMatch[3])
+    } else if (dayMonthMatch) {
+        day = Number(dayMonthMatch[1])
+        month = Number(dayMonthMatch[2])
+        year = todayYear
+        if (isValidCalendarDate(year, month, day)) {
+            if (Date.UTC(year, month - 1, day) < todayUtc) {
+                year += 1
+            }
+        }
+    } else if (dayOnlyMatch) {
+        day = Number(dayOnlyMatch[1])
+        year = todayYear
+        month = todayMonth
+        if (day < todayDay) {
+            month += 1
+            if (month > 12) {
+                month = 1
+                year += 1
+            }
+        }
+    } else {
+        return {
+            valid: false,
+            iso: "",
+            preview: "",
+            error: "Use YYYY-MM-DD, DD/MM, or day number (e.g. 20)"
+        }
+    }
+
+    if (!isValidCalendarDate(year, month, day)) {
+        return {
+            valid: false,
+            iso: "",
+            preview: "",
+            error: "Invalid calendar date."
+        }
+    }
+
+    const iso = formatIsoDate(year, month, day)
+    const info = dueDateBadge(iso, now)
+    const preview = "→ " + String(day) + " " + MONTH_SHORT_NAMES[month - 1]
+        + " " + String(year) + " - " + info.countdown
+    return { valid: true, iso: iso, preview: preview, error: "" }
 }
 
 function formatRelativeTime(timestampSec) {
@@ -303,6 +436,8 @@ function parseSearchQuery(rawQuery) {
         timeFilter: "",
         projects: [],
         excludes: [],
+        hasNote: false,
+        hasDue: false,
         fuzzyTerms: []
     }
     const tokens = String(rawQuery || "").trim().split(/\s+/)
@@ -338,6 +473,16 @@ function parseSearchQuery(rawQuery) {
             if (key === "projeto" || key === "project") {
                 if (val) parsed.projects.push(val)
                 continue
+            }
+            if (key === "has" || key === "tem") {
+                if (val === "note" || val === "notes" || val === "nota" || val === "notas") {
+                    parsed.hasNote = true
+                    continue
+                }
+                if (val === "due" || val === "deadline" || val === "prazo") {
+                    parsed.hasDue = true
+                    continue
+                }
             }
         }
 
@@ -458,6 +603,14 @@ function searchItems(query, items, activeTypeFilter, activeTimeFilter) {
         }
 
         if (effectiveTime && !matchesTimeWindow(item.timestamp, effectiveTime, nowMs)) {
+            continue
+        }
+
+        if (parsed.hasNote && !String(item.note || "").trim()) {
+            continue
+        }
+
+        if (parsed.hasDue && !String(item.due_date || "").trim()) {
             continue
         }
 

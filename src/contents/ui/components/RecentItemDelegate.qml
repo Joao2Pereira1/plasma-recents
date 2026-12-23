@@ -39,6 +39,8 @@ Controls.ItemDelegate {
     signal openTerminal()
     signal copyPath()
     signal toggleFavorite()
+    signal editNote()
+    signal clearNote()
     signal shiftPinned(int offset)
     signal pinnedReorderBlocked()
     signal openContextMenu(real xPos, real yPos)
@@ -99,18 +101,26 @@ Controls.ItemDelegate {
         ? Kirigami.Theme.highlightColor
         : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.75)
     readonly property var dueInfo: ItemUtils.dueDateBadge(itemDelegate.itemDueDate)
+    readonly property bool hasNoteOrDue:
+        itemDelegate.itemNote.trim().length > 0 || itemDelegate.dueInfo.visible
     readonly property bool isUrgentDue:
         dueInfo.urgency === "overdue" || dueInfo.urgency === "soon"
     readonly property color dueBadgeColor:
         resolveDueBadgeColor(dueInfo.urgency, itemDelegate.coloredBadges)
-    readonly property color dueBadgeFill:
-        (itemDelegate.isUrgentDue || itemDelegate.coloredBadges)
-            ? itemDelegate.transparentColor(itemDelegate.dueBadgeColor, 0.18)
-            : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.08)
-    readonly property color dueBadgeBorder:
-        (itemDelegate.isUrgentDue || itemDelegate.coloredBadges)
-            ? itemDelegate.transparentColor(itemDelegate.dueBadgeColor, 0.65)
-            : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.24)
+    readonly property color noteStripAccent:
+        (itemDelegate.dueInfo.visible && itemDelegate.isUrgentDue)
+            ? itemDelegate.dueBadgeColor
+            : (itemDelegate.coloredBadges
+                ? Kirigami.Theme.highlightColor
+                : itemDelegate.neutralBadgeBase)
+    readonly property color noteStripFill:
+        (itemDelegate.dueInfo.visible && itemDelegate.isUrgentDue)
+            ? itemDelegate.transparentColor(itemDelegate.noteStripAccent, 0.14)
+            : itemDelegate.transparentColor(itemDelegate.noteStripAccent, 0.07)
+    readonly property color noteStripBorder:
+        (itemDelegate.dueInfo.visible && itemDelegate.isUrgentDue)
+            ? itemDelegate.transparentColor(itemDelegate.noteStripAccent, 0.55)
+            : itemDelegate.transparentColor(itemDelegate.noteStripAccent, 0.22)
     readonly property color favoriteAccentColor: "#f5b800"
 
     implicitHeight: itemLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -248,33 +258,6 @@ Controls.ItemDelegate {
             }
 
             Rectangle {
-                visible: itemDelegate.dueInfo.visible
-                Layout.alignment: Qt.AlignVCenter
-                implicitWidth: dueText.implicitWidth + Kirigami.Units.largeSpacing
-                implicitHeight: dueText.implicitHeight + Kirigami.Units.smallSpacing
-                radius: Kirigami.Units.smallSpacing
-                color: itemDelegate.dueBadgeFill
-                border.color: itemDelegate.dueBadgeBorder
-                border.width: 1
-
-                PlasmaComponents.Label {
-                    id: dueText
-                    anchors.centerIn: parent
-                    text: itemDelegate.dueInfo.label
-                    color: itemDelegate.dueBadgeColor
-                    font.bold: true
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.78
-                }
-
-                Controls.ToolTip.visible: dueHover.hovered
-                Controls.ToolTip.text: itemDelegate.dueInfo.tooltip
-
-                HoverHandler {
-                    id: dueHover
-                }
-            }
-
-            Rectangle {
                 visible: itemDelegate.itemIsGit && !itemDelegate.isNarrow
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: gitRow.implicitWidth + Kirigami.Units.smallSpacing * 2
@@ -362,34 +345,100 @@ Controls.ItemDelegate {
             }
         }
 
-        // Optional subtle note row (0 px when empty)
-        RowLayout {
-            visible: itemDelegate.itemNote.length > 0
+        // Clickable Note & Deadline strip (0 px when empty)
+        Rectangle {
+            id: noteStrip
+            visible: itemDelegate.hasNoteOrDue
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            implicitHeight: noteStripRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+            radius: Kirigami.Units.smallSpacing
+            color: noteStripHover.hovered
+                ? itemDelegate.transparentColor(
+                    itemDelegate.noteStripAccent,
+                    itemDelegate.isUrgentDue ? 0.20 : 0.12
+                )
+                : itemDelegate.noteStripFill
+            border.color: itemDelegate.noteStripBorder
+            border.width: 1
 
-            Kirigami.Icon {
-                source: "view-pim-notes"
-                implicitWidth: Kirigami.Units.iconSizes.small * 0.85
-                implicitHeight: Kirigami.Units.iconSizes.small * 0.85
-                opacity: 0.75
+            HoverHandler {
+                id: noteStripHover
+                cursorShape: Qt.PointingHandCursor
             }
 
-            PlasmaComponents.Label {
-                id: itemNoteLabel
-                Layout.fillWidth: true
-                text: itemDelegate.itemNote
-                opacity: 0.8
-                font.italic: true
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.86
-                elide: Text.ElideRight
-                maximumLineCount: 1
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    itemDelegate.selected()
+                    itemDelegate.editNote()
+                }
+            }
 
-                Controls.ToolTip.visible: noteHover.hovered && itemNoteLabel.truncated
-                Controls.ToolTip.text: itemDelegate.itemNote
+            RowLayout {
+                id: noteStripRow
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing
+                spacing: Kirigami.Units.smallSpacing
 
-                HoverHandler {
-                    id: noteHover
+                Kirigami.Icon {
+                    source: "view-pim-notes"
+                    Layout.alignment: Qt.AlignTop
+                    implicitWidth: Kirigami.Units.iconSizes.small * 0.9
+                    implicitHeight: Kirigami.Units.iconSizes.small * 0.9
+                    color: itemDelegate.isUrgentDue
+                        ? itemDelegate.dueBadgeColor
+                        : Kirigami.Theme.textColor
+                    opacity: itemDelegate.isUrgentDue ? 1.0 : 0.78
+                }
+
+                PlasmaComponents.Label {
+                    id: itemNoteLabel
+                    Layout.fillWidth: true
+                    text: itemDelegate.itemNote.trim().length > 0
+                        ? itemDelegate.itemNote
+                        : ("Due: " + itemDelegate.dueInfo.label)
+                    opacity: 0.92
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.88
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideRight
+                    maximumLineCount: 2
+
+                    Controls.ToolTip.visible: noteStripHover.hovered
+                        && (itemNoteLabel.truncated || itemDelegate.dueInfo.visible)
+                    Controls.ToolTip.text: itemDelegate.itemNote.trim().length > 0
+                        ? (itemDelegate.dueInfo.visible
+                            ? itemDelegate.itemNote + "\n" + itemDelegate.dueInfo.tooltip
+                            : itemDelegate.itemNote)
+                        : itemDelegate.dueInfo.tooltip
+                }
+
+                PlasmaComponents.Label {
+                    visible: itemDelegate.dueInfo.visible
+                        && itemDelegate.itemNote.trim().length > 0
+                    Layout.alignment: Qt.AlignVCenter
+                    text: itemDelegate.dueInfo.label
+                    color: itemDelegate.isUrgentDue
+                        ? itemDelegate.dueBadgeColor
+                        : itemDelegate.transparentColor(Kirigami.Theme.textColor, 0.78)
+                    font.bold: true
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.82
+                }
+
+                Controls.ToolButton {
+                    id: clearNoteButton
+                    visible: noteStripHover.hovered || hovered
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: Kirigami.Units.iconSizes.small + 6
+                    implicitHeight: Kirigami.Units.iconSizes.small + 6
+                    icon.name: "edit-clear"
+                    icon.width: Kirigami.Units.iconSizes.small * 0.75
+                    icon.height: Kirigami.Units.iconSizes.small * 0.75
+                    Accessible.name: "Clear note and deadline"
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: "Clear note / deadline"
+                    onClicked: itemDelegate.clearNote()
                 }
             }
         }

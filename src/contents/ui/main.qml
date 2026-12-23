@@ -292,6 +292,19 @@ PlasmoidItem {
         openPreview(entry.display_path, entry.display_exists)
     }
 
+    function openNoteEditorForSelected() {
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
+        }
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        menus.openNoteDialogForItem(
+            entry.display_path,
+            entry.display_note,
+            entry.display_due_date
+        )
+    }
+
     function copySelectedItemContentOrList() {
         if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
             return
@@ -887,19 +900,31 @@ PlasmoidItem {
         )
     }
 
-    function updatePinnedMeta(targetPath, noteText, dueDateText) {
-        const existingPinned = root.pinnedItems.find(function(item) {
-            return item.path === targetPath
-        })
-        const previousNote = existingPinned ? String(existingPinned.note || "") : ""
-        const previousDueDate = existingPinned
-            ? String(existingPinned.due_date || "")
-            : ""
-
-        root.pinnedMutationVersion += 1
-        const requestVersion = root.pinnedMutationVersion
-
-        root.alertText = ""
+    function applyNoteInMemory(targetPath, noteText, dueDateText) {
+        root.vscodeItems = ItemUtils.applyPinnedMetaToItems(
+            root.vscodeItems,
+            targetPath,
+            noteText,
+            dueDateText
+        )
+        root.filesItems = ItemUtils.applyPinnedMetaToItems(
+            root.filesItems,
+            targetPath,
+            noteText,
+            dueDateText
+        )
+        root.foldersItems = ItemUtils.applyPinnedMetaToItems(
+            root.foldersItems,
+            targetPath,
+            noteText,
+            dueDateText
+        )
+        root.mostUsedItems = ItemUtils.applyPinnedMetaToItems(
+            root.mostUsedItems,
+            targetPath,
+            noteText,
+            dueDateText
+        )
         root.pinnedItems = ItemUtils.applyPinnedMetaToItems(
             root.pinnedItems,
             targetPath,
@@ -907,36 +932,51 @@ PlasmoidItem {
             dueDateText
         )
         applyFilter()
-        setStatus("Pinned details updated.", true)
+    }
 
-        const args = "--update-pinned-meta " + backend.shQuote(targetPath)
-            + " --note " + backend.shQuote(noteText || "")
-            + " --due-date " + backend.shQuote(dueDateText || "")
+    function updatePinnedMeta(targetPath, noteText, dueDateText) {
+        const cleanedNote = String(noteText || "").trim()
+        const cleanedDueDate = String(dueDateText || "").trim()
+        const existing = findItemByPath(targetPath)
+        const previousNote = existing ? String(existing.note || "") : ""
+        const previousDueDate = existing ? String(existing.due_date || "") : ""
+
+        root.alertText = ""
+        applyNoteInMemory(targetPath, cleanedNote, cleanedDueDate)
+        setStatus(
+            (cleanedNote || cleanedDueDate)
+                ? "Note / deadline saved."
+                : "Note / deadline cleared.",
+            true
+        )
+
+        const args = "--set-note " + backend.shQuote(targetPath)
+            + " --note " + backend.shQuote(cleanedNote)
+            + " --due-date " + backend.shQuote(cleanedDueDate)
         backend.callJson(
             args,
             function(payload) {
-                if (requestVersion === root.pinnedMutationVersion
-                        && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemUtils.normalizeItemList(
-                        payload.pinned,
-                        "file"
-                    )
-                    applyFilter()
+                const confirmedPath = String(payload.path || targetPath)
+                const confirmedNote = String(payload.note || "")
+                const confirmedDue = String(payload.due_date || "")
+                if (confirmedPath !== targetPath
+                        || confirmedNote !== cleanedNote
+                        || confirmedDue !== cleanedDueDate) {
+                    applyNoteInMemory(confirmedPath, confirmedNote, confirmedDue)
                 }
-                setStatus("Pinned details updated.", true)
+                setStatus(
+                    (confirmedNote || confirmedDue)
+                        ? "Note / deadline saved."
+                        : "Note / deadline cleared.",
+                    true
+                )
             },
             function(errMsg) {
-                root.pinnedItems = ItemUtils.applyPinnedMetaToItems(
-                    root.pinnedItems,
-                    targetPath,
-                    previousNote,
-                    previousDueDate
-                )
-                applyFilter()
+                applyNoteInMemory(targetPath, previousNote, previousDueDate)
                 setStatus(errMsg, true)
                 showError(errMsg)
             },
-            "Could not update Pinned metadata."
+            "Could not save note / deadline."
         )
     }
 
@@ -1350,6 +1390,12 @@ PlasmoidItem {
             onActivated: root.copySelectedItemContentOrList()
         }
         Shortcut {
+            sequence: "Ctrl+E"
+            context: Qt.WindowShortcut
+            enabled: fullRoot.visible && !root.previewOpen
+            onActivated: root.openNoteEditorForSelected()
+        }
+        Shortcut {
             readonly property string configuredSeq:
                 String(root.widgetConfig.preview_shortcut || "Space").trim() || "Space"
             sequence: configuredSeq
@@ -1748,6 +1794,16 @@ PlasmoidItem {
                                 "Path copied to clipboard."
                             )
                             onToggleFavorite: root.toggleFavorite(model.display_path)
+                            onEditNote: menus.openNoteDialogForItem(
+                                model.display_path,
+                                model.display_note,
+                                model.display_due_date
+                            )
+                            onClearNote: root.updatePinnedMeta(
+                                model.display_path,
+                                "",
+                                ""
+                            )
                             onShiftPinned: function(offset) {
                                 root.shiftPinnedItem(model.display_path, offset)
                             }

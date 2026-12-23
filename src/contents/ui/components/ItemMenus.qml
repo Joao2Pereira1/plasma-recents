@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs as Dialogs
+import org.kde.kirigami as Kirigami
 import "../js/itemUtils.js" as ItemUtils
 
 // Encapsulates Open With menu, item context menu, and file/folder pickers.
@@ -109,6 +110,18 @@ Item {
     }
 
     function openPinnedMetaDialog() {
+        openNoteDialogForItem(
+            menus.contextItemPath,
+            menus.contextItemNote,
+            menus.contextItemDueDate
+        )
+    }
+
+    function openNoteDialogForItem(itemPath, noteText, dueDateText) {
+        if (!itemPath) return
+        menus.contextItemPath = String(itemPath)
+        menus.contextItemNote = String(noteText || "")
+        menus.contextItemDueDate = String(dueDateText || "")
         if (menus.popupHost && pinnedMetaDialog.parent !== menus.popupHost) {
             pinnedMetaDialog.parent = menus.popupHost
         }
@@ -158,14 +171,33 @@ Item {
         title: "Edit Note / Deadline"
         modal: true
         anchors.centerIn: Controls.Overlay.overlay
-        width: menus.popupHost ? Math.min(menus.popupHost.width - 32, 360) : 340
+        width: menus.popupHost ? Math.min(menus.popupHost.width - 32, 380) : 360
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
 
+        readonly property var parsedDueDate:
+            ItemUtils.parseFlexibleDateInput(pinnedDueDateField.text)
+
+        function syncOkButtonState() {
+            const okBtn = pinnedMetaDialog.standardButton(Controls.Dialog.Ok)
+            if (okBtn) {
+                okBtn.enabled = pinnedMetaDialog.parsedDueDate.valid
+            }
+        }
+
+        function tryAccept() {
+            if (!pinnedMetaDialog.parsedDueDate.valid) return
+            pinnedMetaDialog.accept()
+        }
+
+        onOpened: syncOkButtonState()
+        onParsedDueDateChanged: syncOkButtonState()
+
         onAccepted: {
+            if (!pinnedMetaDialog.parsedDueDate.valid) return
             menus.updatePinnedMetaRequested(
                 menus.contextItemPath,
                 pinnedNoteField.text.trim(),
-                pinnedDueDateField.text.trim()
+                pinnedMetaDialog.parsedDueDate.iso
             )
             menus.selectionDialogStateChanged(false)
         }
@@ -184,13 +216,13 @@ Item {
             Controls.TextField {
                 id: pinnedNoteField
                 Layout.fillWidth: true
-                placeholderText: "e.g. review function X, account jp"
-                onAccepted: pinnedMetaDialog.accept()
+                placeholderText: "e.g. project delivery, review PR"
+                onAccepted: pinnedMetaDialog.tryAccept()
             }
 
             Controls.Label {
                 Layout.fillWidth: true
-                text: "Due date (optional, YYYY-MM-DD):"
+                text: "Due date (optional — day, DD/MM, or YYYY-MM-DD):"
             }
 
             RowLayout {
@@ -200,8 +232,8 @@ Item {
                 Controls.TextField {
                     id: pinnedDueDateField
                     Layout.fillWidth: true
-                    placeholderText: "YYYY-MM-DD"
-                    onAccepted: pinnedMetaDialog.accept()
+                    placeholderText: "e.g. 20, 20/12, or 2026-12-20"
+                    onAccepted: pinnedMetaDialog.tryAccept()
                 }
 
                 Controls.Button {
@@ -213,6 +245,44 @@ Item {
                         pinnedDueDateField.text = ""
                     }
                 }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Controls.Button {
+                    text: "Today"
+                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(0)
+                }
+
+                Controls.Button {
+                    text: "Tomorrow"
+                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(1)
+                }
+
+                Controls.Button {
+                    text: "+3d"
+                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(3)
+                }
+
+                Controls.Button {
+                    text: "+7d"
+                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(7)
+                }
+            }
+
+            Controls.Label {
+                Layout.fillWidth: true
+                visible: pinnedDueDateField.text.trim().length > 0
+                text: pinnedMetaDialog.parsedDueDate.valid
+                    ? pinnedMetaDialog.parsedDueDate.preview
+                    : pinnedMetaDialog.parsedDueDate.error
+                color: pinnedMetaDialog.parsedDueDate.valid
+                    ? Kirigami.Theme.positiveTextColor
+                    : Kirigami.Theme.negativeTextColor
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.90
+                wrapMode: Text.WordWrap
             }
         }
     }
@@ -396,7 +466,6 @@ Item {
         }
 
         Controls.MenuItem {
-            visible: menus.currentTabIndex === 4 || menus.contextItemPinned
             text: "Edit Note / Deadline…"
             icon.name: "view-pim-notes"
             onTriggered: menus.openPinnedMetaDialog()
