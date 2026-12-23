@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-23
+
+### Added
+
+* **Universal Notes & Deadlines (`history.py`, `--set-note`)**: Attach a short note and optional due date to any item across all tabs (**VS Code**, **Files**, **Folders**, **Most Used**, and **Pinned**), persisted in `history.json` and automatically synced across tabs (with backwards-compatible migration/sync for legacy `pinned.json` notes).
+* **Clickable Note & Deadline Strip (`RecentItemDelegate.qml`)**: Dedicated strip directly on item cards (0 px when empty) showing up to 2 wrapped lines with full-text tooltip, readable date + countdown (`20 Dec - Today`, `20 Dec - 3d`, `20 Dec - Overdue 2d`), automatic urgency color progression (neutral `>3d` → amber `≤3d / Today` → red `Overdue`), click-to-edit, and a hover `×` button to clear in one click.
+* **Flexible Date Input Dialog & `Ctrl+E` Shortcut (`ItemMenus.qml`, `main.qml`)**: Edit notes/deadlines from the context menu in any tab, by clicking the note strip, or with `Ctrl+E`. Accepts `YYYY-MM-DD`, `DD/MM`, or day-only (`20` → next upcoming occurrence) alongside quick buttons (`Today`, `Tomorrow`, `+3d`, `+7d`, `Clear`) and live date preview/validation.
+* **Note & Deadline Search Filters (`itemUtils.js`)**: Added `has:note` / `tem:nota` and `has:due` / `tem:prazo` structured search tokens in addition to fuzzy note search.
+* Unit and CLI tests for universal item notes, date validation, and clearing (`tests/test_history.py`, `tests/test_main_cli.py`).
+
+### Improved
+
+* Saving or clearing notes and deadlines updates all 5 tabs optimistically in memory without triggering a full backend refresh, with automatic rollback on error.
+* Removed the duplicate Row 1 deadline badge now that deadlines appear directly inside the note strip.
+
 ## [1.4.1] - 2026-12-22
 
 ### Fixed

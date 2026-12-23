@@ -10,7 +10,7 @@
     "Icon": "icon",
     "Id": "Pereira.RecentsTracker",
     "Name": "Recents Tracker",
-    "Version": "1.4.1"
+    "Version": "1.5.0"
   },
   "X-Plasma-API-Minimum-Version": "6.0",
   "KPackageStructure": "Plasma/Applet"
