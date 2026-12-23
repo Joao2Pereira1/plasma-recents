@@ -25,6 +25,7 @@ def test_load_history_preserves_invalid_json(isolated_home: Path) -> None:
         "favorites": [],
         "frecency": {},
         "aliases": {},
+        "notes": {},
     }
     assert path.read_text(encoding="utf-8") == "{corrupt"
 
@@ -139,3 +140,33 @@ def test_set_and_apply_item_aliases(
     assert cleared["ok"] is True
     assert cleared["alias"] == ""
     assert load_history()["aliases"] == {}
+
+
+def test_set_and_apply_item_notes_with_validation_and_clear(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    from history import apply_notes, set_item_note
+
+    proj = tmp_path / "thesis"
+    proj.mkdir()
+
+    bad = set_item_note(str(proj), note="deliver", due_date="not-a-date")
+    assert bad["ok"] is False
+
+    saved = set_item_note(
+        str(proj), note="  project delivery  ", due_date="2027-01-20"
+    )
+    assert saved["ok"] is True
+    assert saved["note"] == "project delivery"
+    assert saved["due_date"] == "2027-01-20"
+
+    enriched = apply_notes(
+        [{"name": "thesis", "path": str(proj)}],
+        load_history()["notes"],
+    )
+    assert enriched[0]["note"] == "project delivery"
+    assert enriched[0]["due_date"] == "2027-01-20"
+
+    cleared = set_item_note(str(proj), note="", due_date="")
+    assert cleared["ok"] is True
+    assert load_history()["notes"] == {}

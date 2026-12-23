@@ -254,3 +254,48 @@ def test_preview_cli(
     assert res["ok"] is True
     assert res["kind"] == "markdown"
     assert res["content"] == "# Hello"
+
+
+def test_set_note_cli_applies_to_any_item_and_clears(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = tmp_path / "report.pdf"
+    report.write_text("%PDF", encoding="utf-8")
+
+    # Works even when the item is NOT pinned.
+    assert (
+        main(
+            [
+                "--set-note",
+                str(report),
+                "--note",
+                "entrega dia 20",
+                "--due-date",
+                "2027-01-20",
+            ]
+        )
+        == 0
+    )
+    note_res = json.loads(capsys.readouterr().out)
+    assert note_res["ok"] is True
+    assert note_res["note"] == "entrega dia 20"
+    assert note_res["due_date"] == "2027-01-20"
+
+    # Also surfaces when pinned later and clears cleanly.
+    assert main(["--add-pinned", str(report)]) == 0
+    pin_res = json.loads(capsys.readouterr().out)
+    assert pin_res["pinned"][0]["note"] == "entrega dia 20"
+    assert pin_res["pinned"][0]["due_date"] == "2027-01-20"
+
+    assert (
+        main(["--set-note", str(report), "--note", "", "--due-date", ""]) == 0
+    )
+    clear_res = json.loads(capsys.readouterr().out)
+    assert clear_res["ok"] is True
+    assert clear_res["note"] == ""
+    assert clear_res["due_date"] == ""
+
+    assert main([]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["pinned"][0]["note"] == ""
+    assert payload["pinned"][0]["due_date"] == ""
