@@ -2,7 +2,6 @@
 
 """Widget-owned persistent history: favorites, app usage, and frecency."""
 
-from datetime import date
 import math
 import os
 from pathlib import Path
@@ -13,6 +12,7 @@ from logger import log
 from utils.storage import (
     normalize_local_path,
     read_json_file,
+    validate_due_date,
     widget_config_dir,
     write_json_atomic,
 )
@@ -34,21 +34,6 @@ def _empty_history() -> dict[str, Any]:
         "aliases": {},
         "notes": {},
     }
-
-
-def _validate_due_date(raw_due: Any) -> tuple[str, str | None]:
-    if raw_due is None:
-        return "", None
-    if not isinstance(raw_due, str):
-        return "", "Invalid due date format (expected YYYY-MM-DD)."
-    cleaned = raw_due.strip()
-    if not cleaned:
-        return "", None
-    try:
-        parsed = date.fromisoformat(cleaned)
-    except ValueError:
-        return "", "Invalid due date format (expected YYYY-MM-DD)."
-    return parsed.isoformat(), None
 
 
 def load_history() -> dict[str, Any]:
@@ -89,7 +74,7 @@ def load_history() -> dict[str, Any]:
                 continue
             raw_note = raw_meta.get("note", "")
             note_text = raw_note.strip() if isinstance(raw_note, str) else ""
-            due_date, due_err = _validate_due_date(
+            due_date, due_err = validate_due_date(
                 raw_meta.get("due_date", "")
             )
             if due_err:
@@ -400,7 +385,7 @@ def set_item_note(
     next_due = str(existing.get("due_date", ""))
 
     if due_date is not None:
-        validated_due, err = _validate_due_date(due_date)
+        validated_due, err = validate_due_date(due_date)
         if err:
             return {"ok": False, "error": err}
         next_due = validated_due

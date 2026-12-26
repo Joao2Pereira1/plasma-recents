@@ -3,6 +3,7 @@
 """Shared XDG directory helpers, path normalization, and atomic JSON I/O."""
 
 from contextlib import contextmanager
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,22 @@ def safe_sqlite_copy(
             yield conn
         finally:
             conn.close()
+
+
+def validate_due_date(raw_due: Any) -> tuple[str, str | None]:
+    """Validate an optional ISO YYYY-MM-DD due date string."""
+    if raw_due is None:
+        return "", None
+    if not isinstance(raw_due, str):
+        return "", "Invalid due date format (expected YYYY-MM-DD)."
+    cleaned = raw_due.strip()
+    if not cleaned:
+        return "", None
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError:
+        return "", "Invalid due date format (expected YYYY-MM-DD)."
+    return parsed.isoformat(), None
 
 
 def validate_safe_target_path(raw_path: Any) -> tuple[Path | None, str | None]:

@@ -50,3 +50,23 @@ def test_validate_safe_target_path_rejects_unsafe_inputs(
     resolved, error = validate_safe_target_path(str(special))
     assert error is None
     assert resolved == special
+
+
+def test_validate_due_date_and_app_catalog() -> None:
+    from app_catalog import APP_CATALOG, default_mimes_for_command
+    from utils.storage import validate_due_date
+
+    assert validate_due_date(None) == ("", None)
+    assert validate_due_date("  ") == ("", None)
+    assert validate_due_date("2027-01-20") == ("2027-01-20", None)
+    bad_val, bad_err = validate_due_date("2027-02-30")
+    assert bad_val == ""
+    assert bad_err is not None
+
+    assert "okular" in APP_CATALOG
+    assert "application/pdf" in (
+        default_mimes_for_command("/usr/bin/okular") or []
+    )
+    assert "application/pdf" not in (
+        default_mimes_for_command("/usr/bin/code -r") or []
+    )
