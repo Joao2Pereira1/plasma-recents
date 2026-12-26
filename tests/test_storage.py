@@ -70,3 +70,26 @@ def test_validate_due_date_and_app_catalog() -> None:
     assert "application/pdf" not in (
         default_mimes_for_command("/usr/bin/code -r") or []
     )
+
+
+def test_corrupt_json_is_archived_before_overwrite_and_warns(
+    tmp_path: Path,
+) -> None:
+    from utils.storage import consume_storage_warnings
+
+    consume_storage_warnings()
+    broken = tmp_path / "history.json"
+    broken.write_text("{corrupt!", encoding="utf-8")
+
+    data, ok = read_json_file(broken)
+    assert ok is False
+    assert data is None
+    read_warnings = consume_storage_warnings()
+    assert any("Invalid JSON in 'history.json'" in w for w in read_warnings)
+
+    assert write_json_atomic(broken, {"favorites": []}) is True
+    archived = list(tmp_path.glob("history.corrupt.*.json"))
+    assert len(archived) == 1
+    assert archived[0].read_text(encoding="utf-8") == "{corrupt!"
+    write_warnings = consume_storage_warnings()
+    assert any("archived" in w for w in write_warnings)

@@ -3,7 +3,7 @@
 """Shared XDG directory helpers, path normalization, and atomic JSON I/O."""
 
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,20 @@ from logger import log
 
 WIDGET_DIR_NAME = "recents-tracker-widget"
 LOG_DIR_NAME = "recent-tracker"
+_storage_warnings: list[str] = []
+
+
+def record_storage_warning(message: str) -> None:
+    """Record a user-facing storage warning for the current CLI run."""
+    if message and message not in _storage_warnings:
+        _storage_warnings.append(message)
+
+
+def consume_storage_warnings() -> list[str]:
+    """Return and clear accumulated storage warnings for the current run."""
+    warnings = list(_storage_warnings)
+    _storage_warnings.clear()
+    return warnings
 
 
 # Return the user's XDG config base directory.
@@ -142,6 +156,41 @@ def validate_safe_target_path(raw_path: Any) -> tuple[Path | None, str | None]:
     return expanded, None
 
 
+def archive_corrupt_json(path: Path) -> Path | None:
+    """Copy a corrupt JSON file to a timestamped backup before overwriting."""
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            json.load(handle)
+        return None
+    except json.JSONDecodeError:
+        pass
+    except OSError:
+        return None
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    candidate = path.with_name(f"{path.stem}.corrupt.{timestamp}{path.suffix}")
+    counter = 1
+    while candidate.exists():
+        candidate = path.with_name(
+            f"{path.stem}.corrupt.{timestamp}-{counter}{path.suffix}"
+        )
+        counter += 1
+    try:
+        shutil.copy2(path, candidate)
+        msg = (
+            f"Corrupted '{path.name}' was archived to '{candidate.name}' "
+            "before saving."
+        )
+        log.warning(msg)
+        record_storage_warning(msg)
+        return candidate
+    except OSError as exc:
+        log.warning(f"Could not archive corrupted JSON '{path}': {exc}")
+        return None
+
+
 def read_json_file(path: Path) -> tuple[Any, bool]:
     """Read and parse a JSON file without modifying it on failure.
 
@@ -158,7 +207,14 @@ def read_json_file(path: Path) -> tuple[Any, bool]:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             return json.load(handle), True
-    except (OSError, json.JSONDecodeError) as exc:
+    except json.JSONDecodeError as exc:
+        log.warning(f"Failed to read JSON file '{path}': {exc}")
+        record_storage_warning(
+            f"Invalid JSON in '{path.name}'; using defaults "
+            "(original file preserved)."
+        )
+        return None, False
+    except OSError as exc:
         log.warning(f"Failed to read JSON file '{path}': {exc}")
         return None, False
 
@@ -166,6 +222,7 @@ def read_json_file(path: Path) -> tuple[Any, bool]:
 def write_json_atomic(path: Path, payload: Any) -> bool:
     """Atomically write JSON via temp file, flush, fsync, and os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    archive_corrupt_json(path)
     temp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
