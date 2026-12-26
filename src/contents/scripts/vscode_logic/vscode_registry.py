@@ -14,6 +14,7 @@ Adding a new variant only requires a new entry in VSCODE_REGISTRY —
 everything else is derived from it.
 """
 
+from functools import lru_cache
 from typing import Any
 
 # Centralized registry for VSCode variants and other editors/tools
@@ -98,6 +99,7 @@ def get_vscode_variants() -> list[dict[str, Any]]:
     ]
 
 
+@lru_cache(maxsize=1)
 def get_vscode_commands() -> dict[str, list[str]]:
     """Generate maps for all VSCode variants and their executable aliases.
 

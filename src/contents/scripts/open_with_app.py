@@ -18,6 +18,18 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from app_catalog import (
+    ARCHIVE_MANAGER_MIME_TYPES,
+    AUDIO_PLAYER_MIME_TYPES,
+    CODE_EDITOR_MIME_TYPES,
+    EXTRA_MIME_TYPES,
+    FILE_MANAGER_MIME_TYPES,
+    GENERIC_KNOWN_APPS,
+    IMAGE_VIEWER_MIME_TYPES,
+    MEDIA_PLAYER_MIME_TYPES,
+    PDF_VIEWER_MIME_TYPES,
+    default_mimes_for_command as _default_mimes_for_command,
+)
 from config_loader import load_config
 from history import record_app_usage, sort_apps_by_usage
 from logger import log
@@ -30,223 +42,32 @@ from utils.storage import (
 )
 from vscode_logic.vscode_registry import VSCODE_REGISTRY, get_vscode_commands
 
-GENERIC_KNOWN_APPS: dict[str, tuple[str, str | None]] = {
-    # Text Editors / IDEs
-    "subl": ("Sublime Text", None),
-    "zed": ("Zed", None),
-    "kate": ("Kate", None),
-    "kwrite": ("KWrite", None),
-    "micro": ("Micro", None),
-    "nano": ("Nano", None),
-    "vim": ("Vim", None),
-    "nvim": ("Neovim", None),
-    "notepad++": ("Notepad++", None),
-    "notepad": ("Notepad", None),
-    "marktext": ("MarkText", None),
-    "code": ("Visual Studio Code", None),
-    "codium": ("VSCodium", None),
-    "gedit": ("Text Editor (GEdit)", None),
-    "geany": ("Geany", None),
-    "emacs": ("Emacs", None),
-    "atom": ("Atom", None),
-    "pycharm": ("PyCharm", None),
-    "clion": ("CLion", None),
-    "idea": ("IntelliJ IDEA", None),
-    "android-studio": ("Android Studio", None),
-    "qtcreator": ("Qt Creator", None),
-    "gnome-text-editor": ("Text Editor (GNOME)", None),
-    "featherpad": ("FeatherPad", None),
-    "leafpad": ("Leafpad", None),
-    "xed": ("Xed", None),
-    # File Managers
-    "dolphin": ("Dolphin", None),
-    "nemo": ("Nemo", None),
-    "nautilus": ("Nautilus", None),
-    "thunar": ("Thunar", None),
-    "pcmanfm": ("PCManFM", None),
-    "pcmanfm-qt": ("PCManFM-Qt", None),
-    "krusader": ("Krusader", None),
-    "ranger": ("Ranger", None),
-    "nnn": ("nnn", None),
-    "spacefm": ("SpaceFM", None),
-    "caja": ("Caja", None),
-    # Multimedia
-    "vlc": ("VLC Media Player", None),
-    "gimp": ("GIMP", None),
-    "mpv": ("mpv", None),
-    "mplayer": ("MPlayer", None),
-    "audacious": ("Audacious", None),
-    "audacity": ("Audacity", None),
-    "clementine": ("Clementine", None),
-    "rhythmbox": ("Rhythmbox", None),
-    "elisa": ("Elisa", None),
-    "kdenlive": ("Kdenlive", None),
-    "shotcut": ("Shotcut", None),
-    "inkscape": ("Inkscape", None),
-    "krita": ("Krita", None),
-    "blender": ("Blender", None),
-    "gwenview": ("Gwenview", None),
-    "eog": ("Eye of GNOME", None),
-    "feh": ("feh", None),
-    "shotwell": ("Shotwell", None),
-    "digikam": ("digiKam", None),
-    # Browsers
-    "brave": ("Brave Browser", None),
-    "chrome": ("Google Chrome", None),
-    "chromium": ("Chromium", None),
-    "firefox": ("Firefox", None),
-    "opera": ("Opera", None),
-    "vivaldi": ("Vivaldi", None),
-    "epiphany": ("GNOME Web (Epiphany)", None),
-    "falkon": ("Falkon", None),
-    "konqueror": ("Konqueror", None),
-    "microsoft-edge": ("Microsoft Edge", None),
-    "librewolf": ("LibreWolf", None),
-    # Office / Documents
-    "libreoffice": ("LibreOffice", None),
-    "libreoffice-writer": ("LibreOffice Writer", None),
-    "libreoffice-calc": ("LibreOffice Calc", None),
-    "libreoffice-impress": ("LibreOffice Impress", None),
-    "okular": ("Okular", None),
-    "evince": ("Evince (Document Viewer)", None),
-    "xpdf": ("Xpdf", None),
-    "zathura": ("Zathura", None),
-    "obsidian": ("Obsidian", None),
-    "typora": ("Typora", None),
-    "joplin": ("Joplin", None),
-    # Archivers
-    "ark": ("Ark", None),
-    "file-roller": ("File Roller", None),
-    "xarchiver": ("Xarchiver", None),
-    "engrampa": ("Engrampa", None),
-    "peazip": ("PeaZip", None),
-    # Development
-    "meld": ("Meld", None),
-    "dbeaver": ("DBeaver", None),
-    # Default System Handler
-    "xdg-open": ("Default System Handler", None),
-}
-
-CODE_EDITOR_MIME_TYPES: list[str] = [
-    "text/*",
-    "application/json",
-    "application/xml",
-    "application/javascript",
-    "application/x-shellscript",
-    "application/toml",
-    "application/x-yaml",
-    "application/x-code-workspace",
+__all__ = [
+    "ARCHIVE_MANAGER_MIME_TYPES",
+    "AUDIO_PLAYER_MIME_TYPES",
+    "CODE_EDITOR_MIME_TYPES",
+    "EXTRA_MIME_TYPES",
+    "FILE_MANAGER_MIME_TYPES",
+    "GENERIC_KNOWN_APPS",
+    "IMAGE_VIEWER_MIME_TYPES",
+    "MEDIA_PLAYER_MIME_TYPES",
+    "PDF_VIEWER_MIME_TYPES",
+    "add_open_with_app",
+    "app_supports_path",
+    "apps_config_path",
+    "command_from_executable",
+    "default_open_with_apps",
+    "display_name_from_executable",
+    "ensure_apps_config",
+    "get_mime_type",
+    "list_apps_for_path",
+    "open_containing_folder",
+    "open_path",
+    "read_open_with_apps",
+    "resolve_app_command",
+    "supports_mime_type",
+    "write_open_with_apps",
 ]
-
-IMAGE_VIEWER_MIME_TYPES: list[str] = ["image/*"]
-MEDIA_PLAYER_MIME_TYPES: list[str] = ["video/*", "audio/*"]
-AUDIO_PLAYER_MIME_TYPES: list[str] = ["audio/*"]
-PDF_VIEWER_MIME_TYPES: list[str] = [
-    "application/pdf",
-    "application/postscript",
-    "application/epub+zip",
-]
-ARCHIVE_MANAGER_MIME_TYPES: list[str] = [
-    "application/zip",
-    "application/x-tar",
-    "application/gzip",
-    "application/x-7z-compressed",
-    "application/vnd.rar",
-    "application/x-xz",
-    "application/x-bzip2",
-]
-FILE_MANAGER_MIME_TYPES: list[str] = ["inode/directory"]
-
-_CODE_EDITOR_EXES = {
-    "code",
-    "code-insiders",
-    "code-oss",
-    "codium",
-    "vscodium",
-    "subl",
-    "zed",
-    "kate",
-    "kwrite",
-    "micro",
-    "nano",
-    "vim",
-    "nvim",
-    "gedit",
-    "geany",
-    "emacs",
-    "atom",
-    "pycharm",
-    "clion",
-    "idea",
-    "android-studio",
-    "qtcreator",
-    "gnome-text-editor",
-    "featherpad",
-    "leafpad",
-    "xed",
-    "marktext",
-    "obsidian",
-    "typora",
-    "meld",
-}
-_IMAGE_VIEWER_EXES = {
-    "gimp",
-    "inkscape",
-    "krita",
-    "gwenview",
-    "eog",
-    "feh",
-    "shotwell",
-    "digikam",
-}
-_MEDIA_PLAYER_EXES = {"vlc", "mpv", "mplayer", "kdenlive", "shotcut"}
-_AUDIO_PLAYER_EXES = {
-    "audacious",
-    "audacity",
-    "clementine",
-    "rhythmbox",
-    "elisa",
-}
-_PDF_VIEWER_EXES = {"okular", "evince", "xpdf", "zathura"}
-_ARCHIVE_EXES = {"ark", "file-roller", "xarchiver", "engrampa", "peazip"}
-_FILE_MANAGER_EXES = {
-    "dolphin",
-    "nemo",
-    "nautilus",
-    "thunar",
-    "pcmanfm",
-    "pcmanfm-qt",
-    "krusader",
-    "ranger",
-    "nnn",
-    "spacefm",
-    "caja",
-}
-
-
-def _default_mimes_for_command(command: str) -> list[str] | None:
-    try:
-        parts = shlex.split(command.strip())
-    except ValueError:
-        return None
-    if not parts:
-        return None
-    exe = Path(parts[0]).name.lower()
-    if exe in _CODE_EDITOR_EXES:
-        return list(CODE_EDITOR_MIME_TYPES)
-    if exe in _IMAGE_VIEWER_EXES:
-        return list(IMAGE_VIEWER_MIME_TYPES)
-    if exe in _MEDIA_PLAYER_EXES:
-        return list(MEDIA_PLAYER_MIME_TYPES)
-    if exe in _AUDIO_PLAYER_EXES:
-        return list(AUDIO_PLAYER_MIME_TYPES)
-    if exe in _PDF_VIEWER_EXES:
-        return list(PDF_VIEWER_MIME_TYPES)
-    if exe in _ARCHIVE_EXES:
-        return list(ARCHIVE_MANAGER_MIME_TYPES)
-    if exe in _FILE_MANAGER_EXES:
-        return list(FILE_MANAGER_MIME_TYPES)
-    return None
 
 
 # Return the path to the widget's apps.json file, creating its parent dir.
@@ -343,8 +164,16 @@ def _default_open_command() -> list[str]:
     return [shutil.which("xdg-open") or "/usr/bin/xdg-open"]
 
 
-def _resolve_from_apps_config(app_lower: str) -> list[str] | None:
-    for entry in read_open_with_apps():
+def _resolve_from_apps_config(
+    app_lower: str,
+    configured_apps: list[dict[str, Any]] | None = None,
+) -> list[str] | None:
+    entries = (
+        configured_apps
+        if configured_apps is not None
+        else read_open_with_apps()
+    )
+    for entry in entries:
         entry_name = str(entry.get("name", "")).strip().lower()
         entry_cmd = str(entry.get("command", "")).strip()
         if not entry_cmd:
@@ -356,14 +185,17 @@ def _resolve_from_apps_config(app_lower: str) -> list[str] | None:
     return None
 
 
-def resolve_app_command(app: str) -> list[str]:
+def resolve_app_command(
+    app: str,
+    configured_apps: list[dict[str, Any]] | None = None,
+) -> list[str]:
     """Resolve an app name, alias, or command string into an argv list."""
     app = app.strip()
     if not app or app.lower() in {"default", "xdg-open"}:
         return _default_open_command()
 
     lower = app.lower()
-    configured = _resolve_from_apps_config(lower)
+    configured = _resolve_from_apps_config(lower, configured_apps)
     if configured:
         return configured
 
@@ -382,18 +214,6 @@ def resolve_app_command(app: str) -> list[str]:
         "falling back to xdg-open."
     )
     return _default_open_command()
-
-
-EXTRA_MIME_TYPES: dict[str, str] = {
-    ".md": "text/markdown",
-    ".markdown": "text/markdown",
-    ".qml": "text/plain",
-    ".toml": "text/plain",
-    ".yaml": "text/yaml",
-    ".yml": "text/yaml",
-    ".ts": "text/plain",
-    ".tsx": "text/plain",
-}
 
 
 # Determine the MIME type of a file path using stdlib + code extensions.
@@ -468,9 +288,17 @@ def list_apps_for_path(target_path: str | None = None) -> list[dict[str, Any]]:
     return sort_apps_by_usage(compatible, str(expanded))
 
 
-def _find_configured_app(app: str) -> dict[str, Any] | None:
+def _find_configured_app(
+    app: str,
+    configured_apps: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     app_lower = app.strip().lower()
-    for entry in read_open_with_apps():
+    entries = (
+        configured_apps
+        if configured_apps is not None
+        else read_open_with_apps()
+    )
+    for entry in entries:
         entry_name = str(entry.get("name", "")).strip().lower()
         entry_cmd = str(entry.get("command", "")).strip().lower()
         if app_lower in {entry_name, entry_cmd}:
@@ -500,7 +328,8 @@ def open_path(path: str, app: str) -> dict[str, Any]:
         log.warning(msg)
         return {"ok": False, "error": msg, "missing": True}
 
-    configured_app = _find_configured_app(app)
+    configured_apps = read_open_with_apps()
+    configured_app = _find_configured_app(app, configured_apps)
     if configured_app and not app_supports_path(configured_app, target_path):
         app_label = configured_app.get("name", app)
         msg = f"Application '{app_label}' does not support this item type."
@@ -508,7 +337,7 @@ def open_path(path: str, app: str) -> dict[str, Any]:
         return {"ok": False, "error": msg}
 
     target = str(target_path)
-    command = list(resolve_app_command(app))
+    command = list(resolve_app_command(app, configured_apps))
 
     # Open VS Code projects/folders in a new window rather than reusing.
     if _is_vscode_command(app, command) and target_path.is_dir():
