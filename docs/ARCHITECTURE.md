@@ -1,65 +1,71 @@
 # Architecture — Plasma Recents
 
+Última atualização: 2026-12-26 (v1.5.0)
+
 ## Overview
 
 **Plasma Recents** (`Pereira.RecentsTracker`) is a KDE Plasma 6 widget split strictly into two layers:
 
-- **QML UI (`src/contents/ui/`)** — presentation, filtering, keyboard navigation, menus, drag-and-drop, and settings UI.
-- **Python 3 Backend (`src/contents/scripts/`)** — stdlib-only CLI responsible for reading external history databases, validating paths, atomic JSON persistence, and spawning external applications/terminals.
+- **QML UI (`src/contents/ui/`)** — presentation, structured + fuzzy filtering, optimistic in-memory updates, keyboard navigation, menus/dialogs, quick preview, drag-and-drop, and settings UI.
+- **Python 3 Backend (`src/contents/scripts/`)** — stdlib-only CLI responsible for reading external history databases (read-only), validating paths, atomic JSON persistence, Git HEAD reading, preview generation, and spawning external applications/terminals.
 
 ```text
 KDE Plasma 6
    │
-   ├── src/contents/ui/main.qml           (orchestrator, tabs, shortcuts)
+   ├── src/contents/ui/main.qml           (orchestrator, tabs, shortcuts, optimistic state)
    ├── src/contents/ui/configGeneral.qml  (Plasma 6 settings page)
-   ├── src/contents/ui/js/itemUtils.js    (fuzzy search, timestamps, kinds)
+   ├── src/contents/ui/js/itemUtils.js    (structured+fuzzy search, dates, optimistic helpers)
    └── src/contents/ui/components/
-        ├── BackendClient.qml             (DataSource JSON-over-CLI bridge)
-        ├── RecentItemDelegate.qml        (item card, drag handle, actions)
-        ├── ItemMenus.qml                 (Open With, context menu, dialogs)
+        ├── BackendClient.qml             (DataSource JSON-over-CLI bridge + shQuote)
+        ├── RecentItemDelegate.qml        (item card, clickable note/deadline strip, drag)
+        ├── ItemMenus.qml                 (Open With, context menu, Alias & Note/Deadline dialogs)
+        ├── PreviewOverlay.qml            (quick preview overlay: text, MD, image, folder, PDF)
         ├── PinnedDropArea.qml            (drop import & pinned reordering)
         └── PlasmoidIcon.qml              (panel icon)
              │
              │  python3 main.py <args>  (JSON on stdout)
              ▼
    src/contents/scripts/main.py           (CLI parser & domain dispatchers)
-        ├── utils/storage.py              (XDG paths, atomic JSON, validation)
-        ├── utils/blacklist.py            (system + user excluded directories)
-        ├── utils/copy_path.py            (Wayland/X11 clipboard helper)
-        ├── utils/drag_export.py          (private temporary folder ZIPs)
+        ├── utils/storage.py              (XDG paths, safe_sqlite_copy, atomic JSON, validation)
+        ├── utils/blacklist.py            (system + user excluded directories & extensions)
+        ├── utils/copy_path.py            (Wayland/X11 clipboard: path, content, folder files)
+        ├── utils/drag_export.py          (ZIP_STORED private temp folder ZIPs, 80 MB / 2000 limit)
+        ├── utils/git_info.py             (reads .git/HEAD & worktrees without spawning git)
+        ├── utils/preview.py              (on-demand preview builder; optional pdftoppm for PDF)
         ├── config_loader.py              (config.json validation & defaults)
-        ├── history.py                    (history.json: favorites, usage, frecency)
-        ├── pinned_store.py               (pinned.json: curated files & folders)
-        ├── open_with_app.py              (apps.json, MIME filtering, launching)
-        ├── terminal.py                   (terminal detection & CLI editors)
+        ├── history.py                    (history.json: favorites, usage, frecency, aliases, notes)
+        ├── pinned_store.py               (pinned.json: curated ordered files & folders)
+        ├── open_with_app.py              (apps.json, MIME filtering, .desktop parsing, launching)
+        ├── terminal.py                   (terminal detection & CLI editors / Edit in Terminal)
+        ├── logger.py                     (RotatingFileHandler 2 MB × 4, RECENTS_TRACKER_LOG_LEVEL)
         ├── vscode_logic/                 (registry, cached DB locator, SQLite reader)
-        └── xbel_logic/                   (KDE recently-used.xbel parser)
+        └── xbel_logic/                   (KDE recently-used.xbel + kactivitymanagerd merger)
 ```
 
 ## Persistent Data Layout (XDG)
 
-External sources (`state.vscdb`, `recently-used.xbel`) are strictly **read-only**. VS Code's SQLite database is always copied to a temporary directory (including `-wal` and `-shm` sidecars) before querying.
+External sources (`state.vscdb`, `recently-used.xbel`, `kactivitymanagerd/resources/database`) are strictly **read-only**. SQLite databases are always copied to a temporary directory (including `-wal` and `-shm` sidecars) via `safe_sqlite_copy()` before querying.
 
 All widget-owned JSON files are written atomically via `utils/storage.py:write_json_atomic()` (temp file in same directory → `flush()` → `os.fsync()` → `os.replace()`). Invalid JSON files are logged and never deleted.
 
 | Path | Responsibility |
 |---|---|
-| `$XDG_CONFIG_HOME/recents-tracker-widget/config.json` | User settings (`max_items`, `page_size`, tab visibility, overrides) |
-| `$XDG_CONFIG_HOME/recents-tracker-widget/apps.json` | Applications for **Open With** (including `mime_types`, `supports_directories`, `terminal`) |
-| `$XDG_CONFIG_HOME/recents-tracker-widget/history.json` | Favorites, per-extension application usage counts, and frecency timestamps |
-| `$XDG_CONFIG_HOME/recents-tracker-widget/pinned.json` | Curated independent Pinned list (ordered files and folders) |
+| `$XDG_CONFIG_HOME/recents-tracker-widget/config.json` | User settings (`max_items`, `page_size`, tab visibility, `colored_badges`, `excluded_extensions`, `terminal_editor`, `preview_shortcut`, overrides) |
+| `$XDG_CONFIG_HOME/recents-tracker-widget/apps.json` | Applications for **Open With** (`mime_types`, `supports_directories`, `terminal`) |
+| `$XDG_CONFIG_HOME/recents-tracker-widget/history.json` | Favorites, per-extension application usage, frecency timestamps, local `aliases`, and universal item `notes` (`note` + `due_date`) |
+| `$XDG_CONFIG_HOME/recents-tracker-widget/pinned.json` | Curated independent Pinned list (ordered files and folders, with legacy metadata sync) |
 | `$XDG_CACHE_HOME/recents-tracker-widget/vscode_installs_cache.json` | Cached VS Code `state.vscdb` discovery results (1-hour TTL) |
 | `$XDG_CACHE_HOME/recents-tracker-widget/drag-exports/` | Private (`0700`) temporary folder ZIP archives (24-hour retention) |
-| `$XDG_STATE_HOME/recent-tracker/widget.log` | Rotating diagnostic log (max 1 MB) |
+| `$XDG_STATE_HOME/recent-tracker/widget.log` | Rotating diagnostic log (max 2 MB per file, 3 backups, ~8 MB total cap) |
 
 See [payload_example.json](./payload_example.json) for a sample default JSON payload returned by `python3 src/contents/scripts/main.py`.
 
+## Optimistic UI State Model
+
+Local item mutations (`--toggle-favorite`, `--add-pinned`/`--remove-pinned`, `--reorder-pinned`, `--set-alias`, `--set-note`) update QML arrays immediately via pure immutable helpers in `itemUtils.js` (`applyFavoriteToItems`, `applyAliasToItems`, `applyPinnedMetaToItems`, `reorderItemsByPaths`, `applyPinnedToggleToItems`) and call `applyFilter()`. Backend errors automatically roll back the affected item without triggering a full `refresh(false)`.
+
 ## Extending the Project
 
-- **Add a VS Code variant**: add one entry to `VSCODE_REGISTRY` in `src/contents/scripts/vscode_logic/vscode_registry.py`.
+- **Add a VS Code / IDE variant**: add one entry to `VSCODE_REGISTRY` in `src/contents/scripts/vscode_logic/vscode_registry.py`.
 - **Add a CLI action**: implement logic in its domain module, wire it in a dispatcher in `src/contents/scripts/main.py`, and call it through `BackendClient.callJson()` from QML.
-- **Verify changes**:
-  ```bash
-  pytest -v
-  qmllint src/contents/ui/*.qml src/contents/ui/components/*.qml src/contents/config/config.qml
-  ```
+- **Verify changes**: see [COMMANDS.md](./COMMANDS.md) (`bash .githooks/pre-push`).
