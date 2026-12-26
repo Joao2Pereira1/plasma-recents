@@ -29,6 +29,7 @@ Versionado no Git (`AGENTS.md`, `docs/COMMANDS.md`, `docs/STATUS.md`, `docs/ARCH
 - Apagar ficheiros no repositório ou alterar definições de segurança em `pyproject.toml` / `.github/workflows/ci.yml`.
 
 ## Forma de trabalhar
+- Antes de implementar um novo requisito, avaliar explicitamente se pertence a um módulo/componente existente ou se deve ser isolado num ficheiro próprio (evitando inflar `main.qml`, `open_with_app.py` ou bibliotecas JS).
 - Resumir as alterações feitas e indicar os ficheiros tocados com ligações clicáveis; mostrar diffs completos apenas se pedido.
 - Perguntar quando houver conflito entre documentação e código ou decisões de design em aberto.
 - Nunca inventar versões, comandos ou resultados de testes: confirmar sempre no código ou na execução real.

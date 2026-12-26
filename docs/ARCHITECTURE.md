@@ -22,6 +22,7 @@ KDE Plasma 6
    └── src/contents/ui/components/
         ├── BackendClient.qml             (DataSource JSON-over-CLI bridge + shQuote)
         ├── SearchFilterBar.qml           (search field, Type/Time filter menus, match count)
+        ├── CrossTabMatchesBar.qml        (clickable match counts in other tabs during search)
         ├── ShortcutController.qml        (centralized popup keyboard shortcuts)
         ├── RecentItemDelegate.qml        (item card, clickable note/deadline strip, actions)
         ├── ItemDragHandle.qml            (file drag & temporary folder ZIP state machine)
@@ -34,7 +35,8 @@ KDE Plasma 6
              │  python3 main.py <args>  (JSON on stdout)
              ▼
    src/contents/scripts/main.py           (CLI parser & domain dispatchers)
-        ├── utils/storage.py              (XDG paths, safe_sqlite_copy, atomic JSON, validation)
+        ├── utils/storage.py              (XDG paths, safe_sqlite_copy, atomic JSON, corrupt archiving)
+        ├── utils/snapshot_cache.py       (mtime/size/inode disk snapshot cache, 5-min TTL)
         ├── utils/blacklist.py            (cached BlacklistFilter for dirs & extensions)
         ├── utils/copy_path.py            (Wayland/X11 clipboard: path, content, folder files)
         ├── utils/drag_export.py          (ZIP_STORED private temp folder ZIPs, 80 MB / 2000 limit)
@@ -64,6 +66,7 @@ All widget-owned JSON files are written atomically via `utils/storage.py:write_j
 | `$XDG_CONFIG_HOME/recents-tracker-widget/history.json` | Favorites, per-extension application usage, frecency timestamps, local `aliases`, and universal item `notes` (`note` + `due_date`) |
 | `$XDG_CONFIG_HOME/recents-tracker-widget/pinned.json` | Curated independent Pinned list (ordered files and folders, with legacy metadata sync) |
 | `$XDG_CACHE_HOME/recents-tracker-widget/vscode_installs_cache.json` | Cached VS Code `state.vscdb` discovery results (1-hour TTL) |
+| `$XDG_CACHE_HOME/recents-tracker-widget/snapshot.json` | Disk snapshot cache indexed by source file `mtime`, size, and inode (5-minute TTL) |
 | `$XDG_CACHE_HOME/recents-tracker-widget/drag-exports/` | Private (`0700`) temporary folder ZIP archives (24-hour retention) |
 | `$XDG_STATE_HOME/recent-tracker/widget.log` | Rotating diagnostic log (max 2 MB per file, 3 backups, ~8 MB total cap) |
 
