@@ -48,3 +48,27 @@ def test_excluded_extensions_filters_matching_files_only(tmp_path) -> None:
     dotted_dir = tmp_path / "release.tmp"
     dotted_dir.mkdir()
     assert is_extension_excluded(str(dotted_dir), [".tmp"]) is False
+
+
+def test_blacklist_filter_precomputed_rules() -> None:
+    from utils.blacklist import BlacklistFilter
+
+    rule_filter = BlacklistFilter.from_config(
+        excluded_directories=["/opt/cache"],
+        excluded_extensions=["PNG", "*.bak"],
+        home_dir="/home/tester",
+    )
+    assert rule_filter.is_path_blacklisted("/home/tester") is True
+    assert rule_filter.is_path_blacklisted("/opt/cache/sub/a.txt") is True
+    assert (
+        rule_filter.is_path_blacklisted(
+            "/home/tester/photo.PNG", is_known_file=True
+        )
+        is True
+    )
+    assert (
+        rule_filter.is_path_blacklisted(
+            "/home/tester/notes.md", is_known_file=True
+        )
+        is False
+    )

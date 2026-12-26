@@ -85,7 +85,11 @@ def get_kactivity_recent_items(
         if os.path.isfile(local_path):
             if not is_path_blacklisted(
                 local_path, excluded_directories
-            ) and not is_extension_excluded(local_path, excluded_extensions):
+            ) and not is_extension_excluded(
+                local_path,
+                excluded_extensions,
+                is_known_file=True,
+            ):
                 recent_files.append(
                     {
                         "name": os.path.basename(local_path) or local_path,

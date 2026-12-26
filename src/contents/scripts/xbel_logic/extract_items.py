@@ -118,7 +118,9 @@ def _read_xbel_candidates(
                 if not is_path_blacklisted(
                     absolute_path, excluded_directories
                 ) and not is_extension_excluded(
-                    absolute_path, excluded_extensions
+                    absolute_path,
+                    excluded_extensions,
+                    is_known_file=True,
                 ):
                     files.append(
                         {
