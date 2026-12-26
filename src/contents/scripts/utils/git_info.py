@@ -74,10 +74,13 @@ def detect_git_branch(folder_path: str) -> tuple[bool, str]:
 
 def enrich_items_with_git(
     items: list[dict[str, Any]],
+    cache: dict[str, tuple[bool, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach is_git and git_branch metadata to existing folder items."""
     enriched: list[dict[str, Any]] = []
-    cache: dict[str, tuple[bool, str]] = {}
+    shared_cache: dict[str, tuple[bool, str]] = (
+        cache if cache is not None else {}
+    )
 
     for item in items:
         copy_item = dict(item)
@@ -86,9 +89,9 @@ def enrich_items_with_git(
         exists = copy_item.get("exists", True) is not False
 
         if kind in {"folder", "project"} and path and exists:
-            if path not in cache:
-                cache[path] = detect_git_branch(path)
-            is_git, branch = cache[path]
+            if path not in shared_cache:
+                shared_cache[path] = detect_git_branch(path)
+            is_git, branch = shared_cache[path]
             copy_item["is_git"] = is_git
             copy_item["git_branch"] = branch
         else:

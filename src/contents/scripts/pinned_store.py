@@ -2,7 +2,6 @@
 
 """Persistent curated Pinned list (pinned.json) for local files and folders."""
 
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +10,7 @@ from utils.git_info import detect_git_branch
 from utils.storage import (
     normalize_local_path,
     read_json_file,
+    validate_due_date,
     widget_config_dir,
     write_json_atomic,
 )
@@ -19,21 +19,6 @@ from utils.storage import (
 # Return the path to pinned.json, creating its parent directory if needed.
 def pinned_files_path() -> Path:
     return widget_config_dir() / "pinned.json"
-
-
-def _validate_due_date(raw_due: Any) -> tuple[str, str | None]:
-    if raw_due is None:
-        return "", None
-    if not isinstance(raw_due, str):
-        return "", "Invalid due date format (expected YYYY-MM-DD)."
-    cleaned = raw_due.strip()
-    if not cleaned:
-        return "", None
-    try:
-        parsed = date.fromisoformat(cleaned)
-    except ValueError:
-        return "", "Invalid due date format (expected YYYY-MM-DD)."
-    return parsed.isoformat(), None
 
 
 def _serialize_entry(entry: dict[str, str]) -> dict[str, str]:
@@ -84,7 +69,7 @@ def _load_pinned_items() -> list[dict[str, str]]:
             else ("folder" if target.is_dir() else "file")
         )
         note = raw_note.strip() if isinstance(raw_note, str) else ""
-        due_date, due_err = _validate_due_date(raw_due)
+        due_date, due_err = validate_due_date(raw_due)
         if due_err:
             due_date = ""
         pinned.append(
@@ -104,19 +89,25 @@ def load_pinned_files() -> list[str]:
     return [entry["path"] for entry in _load_pinned_items()]
 
 
-def list_pinned_items() -> list[dict[str, Any]]:
+def list_pinned_items(
+    git_cache: dict[str, tuple[bool, str]] | None = None,
+) -> list[dict[str, Any]]:
     """Return pinned files and folders in order, including missing paths."""
     items: list[dict[str, Any]] = []
+    shared_cache: dict[str, tuple[bool, str]] = (
+        git_cache if git_cache is not None else {}
+    )
     for pinned_entry in _load_pinned_items():
         pinned_path = pinned_entry["path"]
         target = Path(pinned_path)
         kind = pinned_entry["kind"]
         exists = target.is_file() if kind == "file" else target.is_dir()
-        is_git, git_branch = (
-            detect_git_branch(pinned_path)
-            if kind == "folder" and exists
-            else (False, "")
-        )
+        if kind == "folder" and exists:
+            if pinned_path not in shared_cache:
+                shared_cache[pinned_path] = detect_git_branch(pinned_path)
+            is_git, git_branch = shared_cache[pinned_path]
+        else:
+            is_git, git_branch = (False, "")
         items.append(
             {
                 "name": target.name or pinned_path,
@@ -255,7 +246,7 @@ def update_pinned_meta(
         return {"ok": False, "error": "Item is not in Pinned."}
 
     if due_date is not None:
-        validated_due, err = _validate_due_date(due_date)
+        validated_due, err = validate_due_date(due_date)
         if err:
             return {"ok": False, "error": err}
         target_entry["due_date"] = validated_due

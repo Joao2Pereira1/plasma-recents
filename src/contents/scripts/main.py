@@ -543,7 +543,8 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
     favorites = history["favorites"]
     aliases = history.get("aliases", {})
     notes: dict[str, dict[str, str]] = dict(history.get("notes", {}))
-    pinned_raw = list_pinned_items()
+    git_cache: dict[str, tuple[bool, str]] = {}
+    pinned_raw = list_pinned_items(git_cache=git_cache)
     # Surface legacy pinned.json notes/deadlines across all tabs too.
     for entry in pinned_raw:
         entry_path = str(entry.get("path", ""))
@@ -586,7 +587,9 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         "config": config,
         "configPath": str(config_path()),
         "vscode": apply_notes(
-            apply_aliases(enrich_items_with_git(vscode_items), aliases),
+            apply_aliases(
+                enrich_items_with_git(vscode_items, cache=git_cache), aliases
+            ),
             notes,
         ),
         "recent_files": apply_notes(
@@ -596,18 +599,21 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         "recent_dirs": apply_notes(
             apply_aliases(
                 enrich_items_with_git(
-                    [{**item, "kind": "folder"} for item in recent_dirs]
+                    [{**item, "kind": "folder"} for item in recent_dirs],
+                    cache=git_cache,
                 ),
                 aliases,
             ),
             notes,
         ),
         "most_used": apply_notes(
-            apply_aliases(enrich_items_with_git(most_used), aliases),
+            apply_aliases(
+                enrich_items_with_git(most_used, cache=git_cache), aliases
+            ),
             notes,
         ),
         "pinned": apply_notes(
-            apply_aliases(enrich_items_with_git(pinned_raw), aliases),
+            apply_aliases(pinned_raw, aliases),
             notes,
         ),
         "favorites": favorites,
