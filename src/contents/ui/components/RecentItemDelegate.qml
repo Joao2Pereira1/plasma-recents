@@ -452,11 +452,13 @@ Controls.ItemDelegate {
             Controls.Button {
                 text: itemDelegate.currentTabIndex === 0 ? "Code" : "Open"
                 icon.name: itemDelegate.currentTabIndex === 0 ? "vscode" : "document-open"
-                Accessible.name: itemDelegate.currentTabIndex === 0 ? "Open in Code" : "Open"
+                Accessible.name: itemDelegate.currentTabIndex === 0
+                    ? "Open in Code (Enter)"
+                    : "Open (Enter)"
                 display: itemDelegate.isCompactActions
                     ? Controls.AbstractButton.IconOnly
                     : Controls.AbstractButton.TextBesideIcon
-                Controls.ToolTip.visible: itemDelegate.isCompactActions && hovered
+                Controls.ToolTip.visible: hovered
                 Controls.ToolTip.text: Accessible.name
                 onClicked: itemDelegate.openPrimary()
             }
@@ -480,9 +482,9 @@ Controls.ItemDelegate {
 
             Controls.ToolButton {
                 icon.name: "edit-copy"
-                Accessible.name: "Copy path"
+                Accessible.name: "Copy path (Ctrl+Shift+C)"
                 Controls.ToolTip.visible: hovered
-                Controls.ToolTip.text: "Copy path"
+                Controls.ToolTip.text: "Copy path (Ctrl+Shift+C)"
                 onClicked: itemDelegate.copyPath()
             }
 

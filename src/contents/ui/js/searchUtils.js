@@ -315,3 +315,40 @@ function searchItems(query, items, activeTypeFilter, activeTimeFilter) {
     }
     return results.map(function(entry) { return entry.item })
 }
+
+function findMatchesInOtherTabs(
+    query,
+    tabEntries,
+    currentTabIndex,
+    activeTypeFilter,
+    activeTimeFilter
+) {
+    const rawQuery = String(query || "").trim()
+    const typeChip = String(activeTypeFilter || "").trim()
+    const timeChip = String(activeTimeFilter || "").trim()
+    if (!rawQuery && !typeChip && !timeChip) return []
+
+    const matches = []
+    if (!Array.isArray(tabEntries)) return matches
+
+    for (let i = 0; i < tabEntries.length; ++i) {
+        const tab = tabEntries[i]
+        if (!tab || !tab.visible || tab.tabIndex === currentTabIndex) continue
+        const items = Array.isArray(tab.items) ? tab.items : []
+        if (items.length === 0) continue
+        const found = searchItems(
+            rawQuery,
+            items,
+            activeTypeFilter,
+            activeTimeFilter
+        )
+        if (found.length > 0) {
+            matches.push({
+                tabIndex: tab.tabIndex,
+                label: tab.label,
+                count: found.length
+            })
+        }
+    }
+    return matches
+}

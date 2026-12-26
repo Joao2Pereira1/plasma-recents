@@ -46,7 +46,10 @@ PlasmoidItem {
         || root.activeTypeFilter.length > 0
         || root.activeTimeFilter.length > 0
     property double lastRefreshTimestampMs: 0
+    property double lastCollapsedTimestampMs: 0
+    readonly property int reopenDebounceMs: 5000
     property double refreshClockMs: Date.now()
+    property var crossTabMatches: []
 
     property bool pinned: false
     property bool launchingApp: false
@@ -359,6 +362,49 @@ PlasmoidItem {
         root.selectedIndex = currentModel.count > 0
             ? Math.min(Math.max(0, root.selectedIndex), currentModel.count - 1)
             : -1
+
+        if (root.anyFilterActive) {
+            root.crossTabMatches = SearchUtils.findMatchesInOtherTabs(
+                root.searchQuery,
+                [
+                    {
+                        tabIndex: 0,
+                        label: "VS Code",
+                        visible: root.widgetConfig.show_vscode_tab !== false,
+                        items: root.vscodeItems
+                    },
+                    {
+                        tabIndex: 1,
+                        label: "Files",
+                        visible: root.widgetConfig.show_files_tab !== false,
+                        items: root.filesItems
+                    },
+                    {
+                        tabIndex: 2,
+                        label: "Folders",
+                        visible: root.widgetConfig.show_directories_tab !== false,
+                        items: root.foldersItems
+                    },
+                    {
+                        tabIndex: 3,
+                        label: "Most Used",
+                        visible: root.widgetConfig.show_most_used_tab !== false,
+                        items: root.mostUsedItems
+                    },
+                    {
+                        tabIndex: 4,
+                        label: "Pinned",
+                        visible: root.widgetConfig.show_pinned_tab !== false,
+                        items: root.pinnedItems
+                    }
+                ],
+                root.currentTabIndex,
+                root.activeTypeFilter,
+                root.activeTimeFilter
+            )
+        } else {
+            root.crossTabMatches = []
+        }
     }
 
     // Backend operations
@@ -1209,8 +1255,18 @@ PlasmoidItem {
 
     onExpandedChanged: {
         if (root.expanded) {
-            root.refresh(false)
+            const elapsed = Date.now() - root.lastCollapsedTimestampMs
+            const canReuseMemory = root.lastRefreshTimestampMs > 0
+                && root.lastCollapsedTimestampMs > 0
+                && elapsed >= 0
+                && elapsed < root.reopenDebounceMs
+            if (canReuseMemory) {
+                root.refreshClockMs = Date.now()
+            } else {
+                root.refresh(false)
+            }
         } else {
+            root.lastCollapsedTimestampMs = Date.now()
             root.externalDragActive = false
             root.closePreview()
         }
@@ -1687,6 +1743,16 @@ PlasmoidItem {
                         root.resetPagination()
                         root.applyFilter()
                     }
+                }
+            }
+
+            // Cross-tab search matches bar (RF-118)
+            Components.CrossTabMatchesBar {
+                Layout.fillWidth: true
+                matches: root.crossTabMatches
+                emphasized: root.totalFilteredCount === 0
+                onTabSelected: function(tabIndex) {
+                    root.currentTabIndex = tabIndex
                 }
             }
 
