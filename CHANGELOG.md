@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-26
+
+### Added
+
+* **Cross-Tab Search Matches (`CrossTabMatchesBar.qml`, `searchUtils.js`)**: When searching or filtering, automatically displays clickable match counts for other visible tabs (e.g. `VS Code (2)`, `Pinned (1)`), emphasized when the active tab has 0 matches.
+* **Disk Snapshot Cache (`utils/snapshot_cache.py`)**: Caches the full backend payload in `$XDG_CACHE_HOME/recents-tracker-widget/snapshot.json` indexed by source file `mtime`, size, and inode (`recently-used.xbel`, `kactivitymanagerd`, `state.vscdb`, and widget JSONs; 5-minute TTL, bypassed on `--force-refresh`).
+* **Smart Popup Reopen Debounce (`main.qml`)**: Reuses in-memory data when the popup is reopened within 5 seconds of closing, avoiding redundant backend refreshes.
+* **Corrupted JSON Archiving & Warnings (`utils/storage.py`)**: Preserves invalid JSON files on read, automatically archives them to `<name>.corrupt.<YYYYMMDD-HHMMSS>.json` before any overwrite, and surfaces clear warnings in `alertBanner`.
+* **Shortcut Tooltips**: Added keyboard shortcut hints (`Open (Enter)`, `Copy path (Ctrl+Shift+C)`) to item row action tooltips.
+* Unit tests for `BlacklistFilter`, shared `git_cache`, `validate_due_date`, `app_catalog`, corrupted JSON archiving, and snapshot cache invalidation (`tests/test_snapshot_cache.py`, `tests/test_storage.py`, `tests/test_blacklist.py`, `tests/test_git_info.py`).
+
+### Improved
+
+* **Backend Performance & Modularity**: Extracted unified `app_catalog.py` (single source of truth for app names and MIME groups), added LRU-cached `BlacklistFilter` (skipping redundant `isdir` checks on known files), shared a single `git_cache` across all 4 lists per refresh, eliminated duplicate `apps.json` reads in `open_path()`, cached `get_vscode_commands()`, and unified `validate_due_date()` in `utils/storage.py`.
+* **Frontend QML/JS Modularity**: Split `itemUtils.js` into 4 focused `.pragma library` modules (`itemUtils.js`, `dateUtils.js`, `searchUtils.js`, `itemStateUtils.js`); extracted `ItemDragHandle.qml`, `ItemDialogs.qml`, `SearchFilterBar.qml`, and `ShortcutController.qml`; removed duplicate `Keys.onPressed` handlers in `main.qml`.
+* **Documentation & Agent Context**: Added `AGENTS.md`, `docs/COMMANDS.md`, and `docs/STATUS.md`; updated `README.md`, `docs/ARCHITECTURE.md`, `docs/payload_example.json`, and `CONTRIBUTING.md` (Conventional Commits) to match `v1.5.0`–`v1.6.0`.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added
