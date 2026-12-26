@@ -5,7 +5,10 @@ import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.plasma.plasmoid
 import "components" as Components
+import "js/dateUtils.js" as DateUtils
+import "js/itemStateUtils.js" as ItemStateUtils
 import "js/itemUtils.js" as ItemUtils
+import "js/searchUtils.js" as SearchUtils
 
 // Plasma Recents
 // ----------------------------------------------------------------------------
@@ -319,7 +322,7 @@ PlasmoidItem {
     }
 
     function applyFilter() {
-        const filtered = ItemUtils.searchItems(
+        const filtered = SearchUtils.searchItems(
             root.searchQuery,
             currentItems,
             root.activeTypeFilter,
@@ -346,7 +349,7 @@ PlasmoidItem {
                 display_favorite: Boolean(item.favorite),
                 display_pinned: Boolean(pinnedLookup[item.path]),
                 display_url: item.url,
-                display_time: ItemUtils.formatRelativeTime(item.timestamp),
+                display_time: DateUtils.formatRelativeTime(item.timestamp),
                 display_is_git: Boolean(item.is_git),
                 display_git_branch: String(item.git_branch || ""),
                 display_note: String(item.note || ""),
@@ -372,11 +375,11 @@ PlasmoidItem {
                 if (payload.config) root.widgetConfig = payload.config
                 if (payload.configPath) root.userConfigPath = String(payload.configPath)
 
-                root.vscodeItems = ItemUtils.normalizeItemList(payload.vscode, "file")
-                root.filesItems = ItemUtils.normalizeItemList(payload.recent_files, "file")
-                root.foldersItems = ItemUtils.normalizeItemList(payload.recent_dirs, "folder")
-                root.mostUsedItems = ItemUtils.normalizeItemList(payload.most_used, "file")
-                root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                root.vscodeItems = ItemStateUtils.normalizeItemList(payload.vscode, "file")
+                root.filesItems = ItemStateUtils.normalizeItemList(payload.recent_files, "file")
+                root.foldersItems = ItemStateUtils.normalizeItemList(payload.recent_dirs, "folder")
+                root.mostUsedItems = ItemStateUtils.normalizeItemList(payload.most_used, "file")
+                root.pinnedItems = ItemStateUtils.normalizeItemList(payload.pinned, "file")
                 root.pinnedMutationVersion += 1
                 root.lastRefreshTimestampMs = Date.now()
                 root.refreshClockMs = root.lastRefreshTimestampMs
@@ -547,25 +550,25 @@ PlasmoidItem {
     }
 
     function applyFavoriteInMemory(targetPath, isFavorite) {
-        root.vscodeItems = ItemUtils.applyFavoriteToItems(
+        root.vscodeItems = ItemStateUtils.applyFavoriteToItems(
             root.vscodeItems,
             targetPath,
             isFavorite,
             false
         )
-        root.filesItems = ItemUtils.applyFavoriteToItems(
+        root.filesItems = ItemStateUtils.applyFavoriteToItems(
             root.filesItems,
             targetPath,
             isFavorite,
             false
         )
-        root.foldersItems = ItemUtils.applyFavoriteToItems(
+        root.foldersItems = ItemStateUtils.applyFavoriteToItems(
             root.foldersItems,
             targetPath,
             isFavorite,
             false
         )
-        root.mostUsedItems = ItemUtils.applyFavoriteToItems(
+        root.mostUsedItems = ItemStateUtils.applyFavoriteToItems(
             root.mostUsedItems,
             targetPath,
             isFavorite,
@@ -575,27 +578,27 @@ PlasmoidItem {
     }
 
     function applyAliasInMemory(targetPath, aliasText) {
-        root.vscodeItems = ItemUtils.applyAliasToItems(
+        root.vscodeItems = ItemStateUtils.applyAliasToItems(
             root.vscodeItems,
             targetPath,
             aliasText
         )
-        root.filesItems = ItemUtils.applyAliasToItems(
+        root.filesItems = ItemStateUtils.applyAliasToItems(
             root.filesItems,
             targetPath,
             aliasText
         )
-        root.foldersItems = ItemUtils.applyAliasToItems(
+        root.foldersItems = ItemStateUtils.applyAliasToItems(
             root.foldersItems,
             targetPath,
             aliasText
         )
-        root.mostUsedItems = ItemUtils.applyAliasToItems(
+        root.mostUsedItems = ItemStateUtils.applyAliasToItems(
             root.mostUsedItems,
             targetPath,
             aliasText
         )
-        root.pinnedItems = ItemUtils.applyAliasToItems(
+        root.pinnedItems = ItemStateUtils.applyAliasToItems(
             root.pinnedItems,
             targetPath,
             aliasText
@@ -682,7 +685,7 @@ PlasmoidItem {
         root.pinnedMutationVersion += 1
         const requestVersion = root.pinnedMutationVersion
 
-        root.pinnedItems = ItemUtils.applyPinnedToggleToItems(
+        root.pinnedItems = ItemStateUtils.applyPinnedToggleToItems(
             root.pinnedItems,
             targetPath,
             shouldPin,
@@ -704,7 +707,7 @@ PlasmoidItem {
             function(payload) {
                 if (requestVersion === root.pinnedMutationVersion
                         && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemUtils.normalizeItemList(
+                    root.pinnedItems = ItemStateUtils.normalizeItemList(
                         payload.pinned,
                         "file"
                     )
@@ -754,7 +757,7 @@ PlasmoidItem {
             function(payload) {
                 if (requestVersion === root.pinnedMutationVersion
                         && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                    root.pinnedItems = ItemStateUtils.normalizeItemList(payload.pinned, "file")
                     applyFilter()
                 }
                 if (payload.added_count === 0) {
@@ -771,7 +774,7 @@ PlasmoidItem {
             function(errMsg, payload) {
                 if (requestVersion === root.pinnedMutationVersion
                         && payload && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemUtils.normalizeItemList(payload.pinned, "file")
+                    root.pinnedItems = ItemStateUtils.normalizeItemList(payload.pinned, "file")
                     applyFilter()
                 }
                 const errors = payload && Array.isArray(payload.errors)
@@ -789,7 +792,7 @@ PlasmoidItem {
         root.pinnedMutationVersion += 1
         const requestVersion = root.pinnedMutationVersion
 
-        root.pinnedItems = ItemUtils.reorderItemsByPaths(
+        root.pinnedItems = ItemStateUtils.reorderItemsByPaths(
             root.pinnedItems,
             orderedPaths
         )
@@ -801,7 +804,7 @@ PlasmoidItem {
             function(payload) {
                 if (requestVersion === root.pinnedMutationVersion
                         && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemUtils.normalizeItemList(
+                    root.pinnedItems = ItemStateUtils.normalizeItemList(
                         payload.pinned,
                         "file"
                     )
@@ -901,31 +904,31 @@ PlasmoidItem {
     }
 
     function applyNoteInMemory(targetPath, noteText, dueDateText) {
-        root.vscodeItems = ItemUtils.applyPinnedMetaToItems(
+        root.vscodeItems = ItemStateUtils.applyNoteToItems(
             root.vscodeItems,
             targetPath,
             noteText,
             dueDateText
         )
-        root.filesItems = ItemUtils.applyPinnedMetaToItems(
+        root.filesItems = ItemStateUtils.applyNoteToItems(
             root.filesItems,
             targetPath,
             noteText,
             dueDateText
         )
-        root.foldersItems = ItemUtils.applyPinnedMetaToItems(
+        root.foldersItems = ItemStateUtils.applyNoteToItems(
             root.foldersItems,
             targetPath,
             noteText,
             dueDateText
         )
-        root.mostUsedItems = ItemUtils.applyPinnedMetaToItems(
+        root.mostUsedItems = ItemStateUtils.applyNoteToItems(
             root.mostUsedItems,
             targetPath,
             noteText,
             dueDateText
         )
-        root.pinnedItems = ItemUtils.applyPinnedMetaToItems(
+        root.pinnedItems = ItemStateUtils.applyNoteToItems(
             root.pinnedItems,
             targetPath,
             noteText,
@@ -934,7 +937,7 @@ PlasmoidItem {
         applyFilter()
     }
 
-    function updatePinnedMeta(targetPath, noteText, dueDateText) {
+    function updateItemNote(targetPath, noteText, dueDateText) {
         const cleanedNote = String(noteText || "").trim()
         const cleanedDueDate = String(dueDateText || "").trim()
         const existing = findItemByPath(targetPath)
@@ -1140,8 +1143,8 @@ PlasmoidItem {
         onRenameAliasRequested: function(path, alias) {
             root.setItemAlias(path, alias)
         }
-        onUpdatePinnedMetaRequested: function(path, note, dueDate) {
-            root.updatePinnedMeta(path, note, dueDate)
+        onUpdateItemNoteRequested: function(path, note, dueDate) {
+            root.updateItemNote(path, note, dueDate)
         }
         onCopyPathRequested: function(path) {
             root.copyPath(path, "Path copied to clipboard.")
@@ -1256,20 +1259,19 @@ PlasmoidItem {
         readonly property bool isCompactActions: width < Kirigami.Units.gridUnit * 22
 
         function focusSearchField() {
-            searchField.forceActiveFocus()
-            searchField.selectAll()
+            searchFilterBar.focusSearchField()
         }
 
         onVisibleChanged: {
             if (visible) {
-                Qt.callLater(function() { searchField.forceActiveFocus() })
+                Qt.callLater(function() { searchFilterBar.focusSearchField() })
             }
         }
 
         Component.onCompleted: {
             menus.popupHost = fullRoot
             if (visible) {
-                Qt.callLater(function() { searchField.forceActiveFocus() })
+                Qt.callLater(function() { searchFilterBar.focusSearchField() })
             }
         }
 
@@ -1277,26 +1279,7 @@ PlasmoidItem {
             target: root
             function onExpandedChanged() {
                 if (root.expanded) {
-                    Qt.callLater(function() { searchField.forceActiveFocus() })
-                }
-            }
-        }
-
-        Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape) {
-                root.handleEscapeAction()
-                event.accepted = true
-            } else if (event.key === Qt.Key_F5) {
-                root.refresh(true)
-                root.loadOpenWithApps(null, null)
-                event.accepted = true
-            } else if (event.modifiers & Qt.ControlModifier) {
-                if (event.key === Qt.Key_F) {
-                    fullRoot.focusSearchField()
-                    event.accepted = true
-                } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_5) {
-                    root.selectVisibleTabAt(event.key - Qt.Key_1)
-                    event.accepted = true
+                    Qt.callLater(function() { searchFilterBar.focusSearchField() })
                 }
             }
         }
@@ -1323,87 +1306,26 @@ PlasmoidItem {
             return "Files and folders you open will appear here automatically."
         }
 
-        Shortcut {
-            sequence: "Escape"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.handleEscapeAction()
-        }
+        Components.ShortcutController {
+            active: fullRoot.visible
+            previewOpen: root.previewOpen
+            dialogOpen: root.selectionDialogOpen
+            searchHasFocus: searchFilterBar.searchHasFocus
+            previewShortcut: String(root.widgetConfig.preview_shortcut || "Space")
 
-        Shortcut {
-            sequence: "F5"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: {
+            onEscapeActivated: root.handleEscapeAction()
+            onRefreshActivated: {
                 root.refresh(true)
                 root.loadOpenWithApps(null, null)
             }
-        }
-
-        Shortcut {
-            sequence: "Ctrl+F"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: fullRoot.focusSearchField()
-        }
-
-        Shortcut {
-            sequence: "Ctrl+1"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.selectVisibleTabAt(0)
-        }
-        Shortcut {
-            sequence: "Ctrl+2"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.selectVisibleTabAt(1)
-        }
-        Shortcut {
-            sequence: "Ctrl+3"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.selectVisibleTabAt(2)
-        }
-        Shortcut {
-            sequence: "Ctrl+4"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.selectVisibleTabAt(3)
-        }
-        Shortcut {
-            sequence: "Ctrl+5"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.selectVisibleTabAt(4)
-        }
-        Shortcut {
-            sequence: "Ctrl+Shift+C"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.copySelectedItemPath()
-        }
-        Shortcut {
-            sequence: "Ctrl+Alt+C"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-            onActivated: root.copySelectedItemContentOrList()
-        }
-        Shortcut {
-            sequence: "Ctrl+E"
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible && !root.previewOpen
-            onActivated: root.openNoteEditorForSelected()
-        }
-        Shortcut {
-            readonly property string configuredSeq:
-                String(root.widgetConfig.preview_shortcut || "Space").trim() || "Space"
-            sequence: configuredSeq
-            context: Qt.WindowShortcut
-            enabled: fullRoot.visible
-                && !root.selectionDialogOpen
-                && (configuredSeq.toLowerCase() !== "space" || !searchField.activeFocus)
-            onActivated: root.togglePreviewForSelected()
+            onFocusSearchActivated: fullRoot.focusSearchField()
+            onSelectTabActivated: function(visiblePosition) {
+                root.selectVisibleTabAt(visiblePosition)
+            }
+            onCopyPathActivated: root.copySelectedItemPath()
+            onCopyContentOrListActivated: root.copySelectedItemContentOrList()
+            onEditNoteActivated: root.openNoteEditorForSelected()
+            onTogglePreviewActivated: root.togglePreviewForSelected()
         }
 
         ColumnLayout {
@@ -1465,148 +1387,53 @@ PlasmoidItem {
                 }
             }
 
-            // Search bar
-            RowLayout {
+            // Search bar & inline Type/Time filter menus
+            Components.SearchFilterBar {
+                id: searchFilterBar
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                searchQuery: root.searchQuery
+                activeTypeFilter: root.activeTypeFilter
+                activeTimeFilter: root.activeTimeFilter
+                anyFilterActive: root.anyFilterActive
+                filteredCount: root.totalFilteredCount
+                totalCount: root.currentItems.length
 
-                Kirigami.SearchField {
-                    id: searchField
-                    Layout.fillWidth: true
-                    placeholderText: i18n("Search items… (Ctrl+F)")
-                    text: root.searchQuery
-
-                    onTextChanged: {
-                        if (root.searchQuery !== text) {
-                            root.searchQuery = text
-                            if (root.searchQuery.length === 0) {
-                                root.clearReorderBlockedAlertIfActive()
-                            }
-                            root.resetPagination()
-                            root.applyFilter()
-                        }
+                onSearchQueryEdited: function(text) {
+                    root.searchQuery = text
+                    if (root.searchQuery.length === 0) {
+                        root.clearReorderBlockedAlertIfActive()
                     }
-
-                    Keys.onEscapePressed: function(event) {
-                        root.handleEscapeAction()
-                        event.accepted = true
+                    root.resetPagination()
+                    root.applyFilter()
+                }
+                onTypeFilterSelected: function(value) {
+                    root.activeTypeFilter = value
+                    if (!root.anyFilterActive) {
+                        root.clearReorderBlockedAlertIfActive()
                     }
-                    Keys.onDownPressed: {
-                        root.moveSelection(1)
-                        if (root.selectedIndex >= 0) {
-                            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain)
-                        }
+                    root.resetPagination()
+                    root.applyFilter()
+                }
+                onTimeFilterSelected: function(value) {
+                    root.activeTimeFilter = value
+                    if (!root.anyFilterActive) {
+                        root.clearReorderBlockedAlertIfActive()
                     }
-                    Keys.onUpPressed: {
-                        root.moveSelection(-1)
-                        if (root.selectedIndex >= 0) {
-                            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain)
-                        }
-                    }
-                    Keys.onReturnPressed: function(event) {
-                        root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
-                    }
-                    Keys.onEnterPressed: function(event) {
-                        root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
+                    root.resetPagination()
+                    root.applyFilter()
+                }
+                onEscapePressed: root.handleEscapeAction()
+                onMoveSelectionRequested: function(delta) {
+                    root.moveSelection(delta)
+                    if (root.selectedIndex >= 0) {
+                        listView.positionViewAtIndex(
+                            root.selectedIndex,
+                            ListView.Contain
+                        )
                     }
                 }
-
-                Controls.ToolButton {
-                    id: typeFilterButton
-                    icon.name: "view-filter"
-                    checkable: true
-                    checked: root.activeTypeFilter.length > 0
-                    onClicked: {
-                        checked = root.activeTypeFilter.length > 0
-                        typeFilterMenu.popup(typeFilterButton, 0, typeFilterButton.height)
-                    }
-                    Accessible.name: root.activeTypeFilter.length > 0
-                        ? "Filter by type (" + root.activeTypeFilter + ")"
-                        : "Filter by file type"
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.text: Accessible.name
-
-                    Controls.Menu {
-                        id: typeFilterMenu
-                        Repeater {
-                            model: [
-                                { label: "All types", value: "" },
-                                { label: "PDF", value: "pdf" },
-                                { label: "Images", value: "image" },
-                                { label: "Code", value: "code" },
-                                { label: "Documents", value: "document" },
-                                { label: "Videos", value: "video" },
-                                { label: "Audio", value: "audio" },
-                                { label: "Archives", value: "archive" }
-                            ]
-                            delegate: Controls.MenuItem {
-                                required property var modelData
-                                text: modelData.label
-                                checkable: true
-                                checked: root.activeTypeFilter === modelData.value
-                                onTriggered: {
-                                    root.activeTypeFilter = modelData.value
-                                    if (!root.anyFilterActive) {
-                                        root.clearReorderBlockedAlertIfActive()
-                                    }
-                                    root.resetPagination()
-                                    root.applyFilter()
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Controls.ToolButton {
-                    id: timeFilterButton
-                    icon.name: "view-history"
-                    checkable: true
-                    checked: root.activeTimeFilter.length > 0
-                    onClicked: {
-                        checked = root.activeTimeFilter.length > 0
-                        timeFilterMenu.popup(timeFilterButton, 0, timeFilterButton.height)
-                    }
-                    Accessible.name: root.activeTimeFilter.length > 0
-                        ? "Filter by time (" + root.activeTimeFilter + ")"
-                        : "Filter by time"
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.text: Accessible.name
-
-                    Controls.Menu {
-                        id: timeFilterMenu
-                        Repeater {
-                            model: [
-                                { label: "Any time", value: "" },
-                                { label: "Last 1 hour", value: "1h" },
-                                { label: "Today", value: "today" },
-                                { label: "Yesterday", value: "yesterday" },
-                                { label: "Last 7 days", value: "7d" },
-                                { label: "Last 30 days", value: "30d" }
-                            ]
-                            delegate: Controls.MenuItem {
-                                required property var modelData
-                                text: modelData.label
-                                checkable: true
-                                checked: root.activeTimeFilter === modelData.value
-                                onTriggered: {
-                                    root.activeTimeFilter = modelData.value
-                                    if (!root.anyFilterActive) {
-                                        root.clearReorderBlockedAlertIfActive()
-                                    }
-                                    root.resetPagination()
-                                    root.applyFilter()
-                                }
-                            }
-                        }
-                    }
-                }
-
-                PlasmaComponents.Label {
-                    visible: root.anyFilterActive
-                    text: root.totalFilteredCount + " / " + root.currentItems.length
-                    opacity: 0.75
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
-                    Layout.alignment: Qt.AlignVCenter
+                onOpenSelectedRequested: function(openFolder) {
+                    root.openSelectedItem(openFolder)
                 }
             }
 
@@ -1799,7 +1626,7 @@ PlasmoidItem {
                                 model.display_note,
                                 model.display_due_date
                             )
-                            onClearNote: root.updatePinnedMeta(
+                            onClearNote: root.updateItemNote(
                                 model.display_path,
                                 "",
                                 ""
@@ -1883,7 +1710,7 @@ PlasmoidItem {
 
                 PlasmaComponents.Label {
                     visible: root.lastRefreshTimestampMs > 0
-                    text: ItemUtils.lastRefreshLabel(
+                    text: DateUtils.lastRefreshLabel(
                         root.lastRefreshTimestampMs,
                         root.refreshClockMs
                     ) + " - " + root.totalFilteredCount
