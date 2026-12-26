@@ -1,11 +1,8 @@
 import QtQuick
-import QtQuick.Layouts
 import QtQuick.Controls as Controls
-import QtQuick.Dialogs as Dialogs
-import org.kde.kirigami as Kirigami
 import "../js/itemUtils.js" as ItemUtils
 
-// Encapsulates Open With menu, item context menu, and file/folder pickers.
+// Encapsulates Open With menu, item context menu, Add Pinned menu, and delegates dialogs.
 Item {
     id: menus
 
@@ -42,7 +39,7 @@ Item {
     signal toggleFavoriteRequested(string path)
     signal togglePinnedRequested(string path, bool shouldPin)
     signal renameAliasRequested(string path, string alias)
-    signal updatePinnedMetaRequested(string path, string note, string dueDate)
+    signal updateItemNoteRequested(string path, string note, string dueDate)
     signal copyPathRequested(string path)
     signal copyNameRequested(string name)
     signal copyContentRequested(string path, bool exists)
@@ -83,11 +80,11 @@ Item {
         }
     }
 
-    function popupContext(parentItem, xPos, yPos) {
-        menus.contextAnchorItem = parentItem || null
-        menus.contextAnchorX = Number(xPos || 0)
-        menus.contextAnchorY = Number(yPos || 0)
-        _popupAt(itemContextMenu, parentItem, menus.contextAnchorX, menus.contextAnchorY)
+    function popupContext(anchorItem, xPos, yPos) {
+        menus.contextAnchorItem = anchorItem
+        menus.contextAnchorX = xPos
+        menus.contextAnchorY = yPos
+        _popupAt(itemContextMenu, anchorItem, xPos, yPos)
     }
 
     function popupAddPinned(anchorItem) {
@@ -99,21 +96,10 @@ Item {
     }
 
     function openRenameAliasDialog() {
-        if (menus.popupHost && renameAliasDialog.parent !== menus.popupHost) {
-            renameAliasDialog.parent = menus.popupHost
-        }
-        aliasInputField.text = menus.contextItemAlias
-        menus.selectionDialogStateChanged(true)
-        renameAliasDialog.open()
-        aliasInputField.forceActiveFocus()
-        aliasInputField.selectAll()
-    }
-
-    function openPinnedMetaDialog() {
-        openNoteDialogForItem(
+        itemDialogs.openRenameAlias(
             menus.contextItemPath,
-            menus.contextItemNote,
-            menus.contextItemDueDate
+            menus.contextItemName,
+            menus.contextItemAlias
         )
     }
 
@@ -122,200 +108,31 @@ Item {
         menus.contextItemPath = String(itemPath)
         menus.contextItemNote = String(noteText || "")
         menus.contextItemDueDate = String(dueDateText || "")
-        if (menus.popupHost && pinnedMetaDialog.parent !== menus.popupHost) {
-            pinnedMetaDialog.parent = menus.popupHost
-        }
-        pinnedNoteField.text = menus.contextItemNote
-        pinnedDueDateField.text = menus.contextItemDueDate
-        menus.selectionDialogStateChanged(true)
-        pinnedMetaDialog.open()
-        pinnedNoteField.forceActiveFocus()
+        itemDialogs.openNoteEditor(itemPath, noteText, dueDateText)
     }
 
-    Controls.Dialog {
-        id: renameAliasDialog
-        title: "Rename (Alias)"
-        modal: true
-        anchors.centerIn: Controls.Overlay.overlay
-        width: menus.popupHost ? Math.min(menus.popupHost.width - 32, 340) : 320
-        standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
+    ItemDialogs {
+        id: itemDialogs
+        popupHost: menus.popupHost
 
-        onAccepted: {
-            menus.renameAliasRequested(menus.contextItemPath, aliasInputField.text.trim())
-            menus.selectionDialogStateChanged(false)
+        onRenameAliasAccepted: function(path, alias) {
+            menus.renameAliasRequested(path, alias)
         }
-        onRejected: menus.selectionDialogStateChanged(false)
-        onClosed: menus.selectionDialogStateChanged(false)
-
-        ColumnLayout {
-            width: parent.width
-            spacing: 8
-
-            Controls.Label {
-                Layout.fillWidth: true
-                text: "Custom display name (leave empty to reset):"
-                wrapMode: Text.WordWrap
-            }
-
-            Controls.TextField {
-                id: aliasInputField
-                Layout.fillWidth: true
-                placeholderText: menus.contextItemName
-                onAccepted: renameAliasDialog.accept()
-            }
+        onItemNoteAccepted: function(path, note, dueDate) {
+            menus.updateItemNoteRequested(path, note, dueDate)
         }
-    }
-
-    Controls.Dialog {
-        id: pinnedMetaDialog
-        title: "Edit Note / Deadline"
-        modal: true
-        anchors.centerIn: Controls.Overlay.overlay
-        width: menus.popupHost ? Math.min(menus.popupHost.width - 32, 380) : 360
-        standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
-
-        readonly property var parsedDueDate:
-            ItemUtils.parseFlexibleDateInput(pinnedDueDateField.text)
-
-        function syncOkButtonState() {
-            const okBtn = pinnedMetaDialog.standardButton(Controls.Dialog.Ok)
-            if (okBtn) {
-                okBtn.enabled = pinnedMetaDialog.parsedDueDate.valid
-            }
+        onAddAppSelected: function(executableUrl) {
+            menus.addAppSelected(executableUrl)
         }
-
-        function tryAccept() {
-            if (!pinnedMetaDialog.parsedDueDate.valid) return
-            pinnedMetaDialog.accept()
+        onAddPinnedFileSelected: function(fileUrl) {
+            menus.addPinnedFileSelected(fileUrl)
         }
-
-        onOpened: syncOkButtonState()
-        onParsedDueDateChanged: syncOkButtonState()
-
-        onAccepted: {
-            if (!pinnedMetaDialog.parsedDueDate.valid) return
-            menus.updatePinnedMetaRequested(
-                menus.contextItemPath,
-                pinnedNoteField.text.trim(),
-                pinnedMetaDialog.parsedDueDate.iso
-            )
-            menus.selectionDialogStateChanged(false)
+        onAddPinnedFolderSelected: function(folderUrl) {
+            menus.addPinnedFolderSelected(folderUrl)
         }
-        onRejected: menus.selectionDialogStateChanged(false)
-        onClosed: menus.selectionDialogStateChanged(false)
-
-        ColumnLayout {
-            width: parent.width
-            spacing: 8
-
-            Controls.Label {
-                Layout.fillWidth: true
-                text: "Short note:"
-            }
-
-            Controls.TextField {
-                id: pinnedNoteField
-                Layout.fillWidth: true
-                placeholderText: "e.g. project delivery, review PR"
-                onAccepted: pinnedMetaDialog.tryAccept()
-            }
-
-            Controls.Label {
-                Layout.fillWidth: true
-                text: "Due date (optional — day, DD/MM, or YYYY-MM-DD):"
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 6
-
-                Controls.TextField {
-                    id: pinnedDueDateField
-                    Layout.fillWidth: true
-                    placeholderText: "e.g. 20, 20/12, or 2026-12-20"
-                    onAccepted: pinnedMetaDialog.tryAccept()
-                }
-
-                Controls.Button {
-                    text: "Clear"
-                    enabled: pinnedNoteField.text.length > 0
-                        || pinnedDueDateField.text.length > 0
-                    onClicked: {
-                        pinnedNoteField.text = ""
-                        pinnedDueDateField.text = ""
-                    }
-                }
-            }
-
-            Flow {
-                Layout.fillWidth: true
-                spacing: 6
-
-                Controls.Button {
-                    text: "Today"
-                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(0)
-                }
-
-                Controls.Button {
-                    text: "Tomorrow"
-                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(1)
-                }
-
-                Controls.Button {
-                    text: "+3d"
-                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(3)
-                }
-
-                Controls.Button {
-                    text: "+7d"
-                    onClicked: pinnedDueDateField.text = ItemUtils.relativeIsoDate(7)
-                }
-            }
-
-            Controls.Label {
-                Layout.fillWidth: true
-                visible: pinnedDueDateField.text.trim().length > 0
-                text: pinnedMetaDialog.parsedDueDate.valid
-                    ? pinnedMetaDialog.parsedDueDate.preview
-                    : pinnedMetaDialog.parsedDueDate.error
-                color: pinnedMetaDialog.parsedDueDate.valid
-                    ? Kirigami.Theme.positiveTextColor
-                    : Kirigami.Theme.negativeTextColor
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.90
-                wrapMode: Text.WordWrap
-            }
+        onSelectionDialogStateChanged: function(isOpen) {
+            menus.selectionDialogStateChanged(isOpen)
         }
-    }
-
-    Dialogs.FileDialog {
-        id: appFileDialog
-        title: "Choose application"
-        currentFolder: "file:///usr/share/applications"
-        nameFilters: ["Applications (*.desktop)", "All files (*)"]
-
-        onAccepted: menus.addAppSelected(String(appFileDialog.selectedFile))
-    }
-
-    Dialogs.FolderDialog {
-        id: pinnedFolderDialog
-        title: "Add folder to Pinned"
-        onAccepted: {
-            menus.addPinnedFolderSelected(String(selectedFolder))
-            menus.selectionDialogStateChanged(false)
-        }
-        onRejected: menus.selectionDialogStateChanged(false)
-    }
-
-    Dialogs.FileDialog {
-        id: pinnedFileDialog
-        title: "Add file to Pinned"
-        nameFilters: ["All files (*)"]
-
-        onAccepted: {
-            menus.addPinnedFileSelected(String(pinnedFileDialog.selectedFile))
-            menus.selectionDialogStateChanged(false)
-        }
-        onRejected: menus.selectionDialogStateChanged(false)
     }
 
     Controls.Menu {
@@ -324,19 +141,13 @@ Item {
         Controls.MenuItem {
             text: "Add File…"
             icon.name: "document-new"
-            onTriggered: {
-                menus.selectionDialogStateChanged(true)
-                pinnedFileDialog.open()
-            }
+            onTriggered: itemDialogs.openAddPinnedFilePicker()
         }
 
         Controls.MenuItem {
             text: "Add Folder…"
             icon.name: "folder-new"
-            onTriggered: {
-                menus.selectionDialogStateChanged(true)
-                pinnedFolderDialog.open()
-            }
+            onTriggered: itemDialogs.openAddPinnedFolderPicker()
         }
     }
 
@@ -361,7 +172,7 @@ Item {
         Controls.MenuItem {
             text: "Add application…"
             icon.name: "list-add"
-            onTriggered: appFileDialog.open()
+            onTriggered: itemDialogs.openAddAppPicker()
         }
 
         Controls.MenuItem {
@@ -468,7 +279,11 @@ Item {
         Controls.MenuItem {
             text: "Edit Note / Deadline…"
             icon.name: "view-pim-notes"
-            onTriggered: menus.openPinnedMetaDialog()
+            onTriggered: menus.openNoteDialogForItem(
+                menus.contextItemPath,
+                menus.contextItemNote,
+                menus.contextItemDueDate
+            )
         }
 
         Controls.MenuSeparator {}

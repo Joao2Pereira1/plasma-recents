@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
+import "../js/dateUtils.js" as DateUtils
 import "../js/itemUtils.js" as ItemUtils
 
 // Individual recent/pinned item card with drag handle and quick actions.
@@ -100,7 +101,7 @@ Controls.ItemDelegate {
     readonly property color gitBadgeTextColor: itemDelegate.coloredBadges
         ? Kirigami.Theme.highlightColor
         : itemDelegate.transparentColor(itemDelegate.neutralBadgeBase, 0.75)
-    readonly property var dueInfo: ItemUtils.dueDateBadge(itemDelegate.itemDueDate)
+    readonly property var dueInfo: DateUtils.dueDateBadge(itemDelegate.itemDueDate)
     readonly property bool hasNoteOrDue:
         itemDelegate.itemNote.trim().length > 0 || itemDelegate.dueInfo.visible
     readonly property bool isUrgentDue:
@@ -522,175 +523,23 @@ Controls.ItemDelegate {
                 onClicked: itemDelegate.toggleFavorite()
             }
 
-            Rectangle {
-                id: fileDragHandle
-                readonly property bool isFolder: ItemUtils.isFolderKind(itemDelegate.itemKind)
-                readonly property bool fileDrag:
-                    (itemDelegate.currentTabIndex === 1 || itemDelegate.currentTabIndex === 4)
-                    && ItemUtils.normalizedKind(itemDelegate.itemKind) === "file"
-                    && itemDelegate.itemExists
-                    && itemDelegate.itemUrl.length > 0
-                readonly property bool folderDrag:
-                    itemDelegate.currentTabIndex !== 4 && isFolder
-                property string dragUrl: ""
-                property string dragToken: ""
-                property bool dragReady: false
-                property bool preparingZip: false
-                property bool zipDragCancelled: false
-                property bool temporaryFolderZip: folderDrag && dragToken.length > 0
-                property string pinnedDragPath:
-                    itemDelegate.currentTabIndex === 4 ? itemDelegate.itemPath : ""
+            ItemDragHandle {
+                itemPath: itemDelegate.itemPath
+                itemKind: itemDelegate.itemKind
+                itemExists: itemDelegate.itemExists
+                itemUrl: itemDelegate.itemUrl
+                currentTabIndex: itemDelegate.currentTabIndex
+                minHeight: openWithButton.implicitHeight
+                backendClient: itemDelegate.backendClient
 
-                function prepareFolderArchive() {
-                    if (preparingZip || dragToken.length > 0 || !itemDelegate.backendClient) {
-                        return
-                    }
-                    preparingZip = true
-                    zipDragCancelled = false
-                    dragReady = false
-                    itemDelegate.externalDragChanged(true)
-                    itemDelegate.statusMessage("Preparing folder ZIP…")
-                    itemDelegate.backendClient.callJson(
-                        "--create-folder-zip "
-                            + itemDelegate.backendClient.shQuote(itemDelegate.itemPath),
-                        function(payload) {
-                            preparingZip = false
-                            if (zipDragCancelled || !pinnedDragHandler.active) {
-                                itemDelegate.backendClient.runRaw(
-                                    "--cleanup-drag-export "
-                                        + itemDelegate.backendClient.shQuote(payload.token),
-                                    null
-                                )
-                                itemDelegate.externalDragChanged(false)
-                                return
-                            }
-                            dragToken = String(payload.token || "")
-                            dragUrl = String(payload.url || "")
-                            dragReady = dragUrl.length > 0
-                            if (!dragReady) {
-                                itemDelegate.backendClient.runRaw(
-                                    "--cleanup-drag-export "
-                                        + itemDelegate.backendClient.shQuote(dragToken),
-                                    null
-                                )
-                                dragToken = ""
-                                itemDelegate.externalDragChanged(false)
-                                itemDelegate.errorMessage("Could not prepare folder ZIP.")
-                                return
-                            }
-                            itemDelegate.statusMessage("Folder ZIP ready to drop.")
-                        },
-                        function(errMsg) {
-                            preparingZip = false
-                            itemDelegate.externalDragChanged(false)
-                            itemDelegate.statusMessage(errMsg)
-                            itemDelegate.errorMessage(errMsg)
-                        },
-                        "Could not prepare folder ZIP."
-                    )
+                onExternalDragChanged: function(active) {
+                    itemDelegate.externalDragChanged(active)
                 }
-
-                visible: fileDrag
-                    || (itemDelegate.itemExists && folderDrag)
-                    || (itemDelegate.currentTabIndex === 4 && itemDelegate.itemExists)
-                implicitWidth: dragContentRow.implicitWidth + Kirigami.Units.largeSpacing
-                implicitHeight: Math.max(
-                    dragContentRow.implicitHeight + Kirigami.Units.smallSpacing * 2,
-                    openWithButton.implicitHeight
-                )
-                radius: Kirigami.Units.smallSpacing
-                color: itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.12)
-                border.color: itemDelegate.transparentColor(Kirigami.Theme.highlightColor, 0.45)
-                border.width: 1
-
-                RowLayout {
-                    id: dragContentRow
-                    anchors.centerIn: parent
-                    spacing: Kirigami.Units.smallSpacing
-
-                    Controls.BusyIndicator {
-                        visible: fileDragHandle.preparingZip
-                        running: visible
-                        implicitWidth: Kirigami.Units.iconSizes.small
-                        implicitHeight: Kirigami.Units.iconSizes.small
-                    }
-
-                    Kirigami.Icon {
-                        visible: !fileDragHandle.preparingZip
-                        source: "handle-sort"
-                        implicitWidth: Kirigami.Units.iconSizes.small
-                        implicitHeight: Kirigami.Units.iconSizes.small
-                    }
-
-                    PlasmaComponents.Label {
-                        text: itemDelegate.currentTabIndex === 4
-                            ? (fileDragHandle.fileDrag ? "Reorder / Drag" : "Reorder")
-                            : (fileDragHandle.folderDrag ? "ZIP & Drag" : "Drag")
-                        font.bold: true
-                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.88
-                        color: Kirigami.Theme.highlightColor
-                    }
+                onStatusMessage: function(message) {
+                    itemDelegate.statusMessage(message)
                 }
-
-                Controls.ToolTip.visible: dragTipHover.hovered
-                Controls.ToolTip.text: itemDelegate.currentTabIndex === 4
-                    ? (fileDragHandle.fileDrag
-                        ? "Drag vertically to reorder in Pinned, or drag out to another app"
-                        : "Drag vertically to reorder in Pinned")
-                    : (fileDragHandle.folderDrag
-                        ? "Drag folder to another app as a temporary ZIP archive"
-                        : "Drag file to another app")
-
-                HoverHandler {
-                    id: dragTipHover
-                }
-
-                Drag.dragType: Drag.Automatic
-                Drag.active: pinnedDragHandler.active
-                    && (folderDrag ? dragReady : true)
-                Drag.keys: ["pinned-file"]
-                Drag.supportedActions: folderDrag
-                    ? Qt.CopyAction | Qt.LinkAction
-                    : Qt.CopyAction
-                Drag.mimeData: ({
-                    "text/uri-list": (folderDrag ? dragUrl : itemDelegate.itemUrl) + "\r\n"
-                })
-                Drag.onDragStarted: itemDelegate.externalDragChanged(true)
-                Drag.onDragFinished: function(dropAction) {
-                    const archiveWasDropped = dropAction === Qt.CopyAction
-                        || dropAction === Qt.LinkAction
-                    if (dragToken.length > 0 && !archiveWasDropped && itemDelegate.backendClient) {
-                        itemDelegate.backendClient.runRaw(
-                            "--cleanup-drag-export "
-                                + itemDelegate.backendClient.shQuote(dragToken),
-                            null
-                        )
-                    } else if (dragToken.length > 0) {
-                        itemDelegate.statusMessage(
-                            dropAction === Qt.LinkAction
-                                ? "ZIP linked; available for 24 hours."
-                                : "ZIP copied; available for 24 hours."
-                        )
-                    }
-                    dragToken = ""
-                    dragUrl = ""
-                    dragReady = false
-                    preparingZip = false
-                    itemDelegate.externalDragChanged(false)
-                }
-
-                DragHandler {
-                    id: pinnedDragHandler
-                    target: null
-                    cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                    onActiveChanged: {
-                        if (active && fileDragHandle.folderDrag) {
-                            fileDragHandle.prepareFolderArchive()
-                        } else if (!active && fileDragHandle.preparingZip) {
-                            fileDragHandle.zipDragCancelled = true
-                            itemDelegate.externalDragChanged(false)
-                        }
-                    }
+                onErrorMessage: function(message) {
+                    itemDelegate.errorMessage(message)
                 }
             }
 
