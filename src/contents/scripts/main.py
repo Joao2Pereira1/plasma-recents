@@ -24,6 +24,7 @@ from history import (
     apply_favorites,
     apply_notes,
     build_most_used_items,
+    history_path,
     load_history,
     set_item_alias,
     set_item_note,
@@ -41,6 +42,7 @@ from open_with_app import (
 from pinned_store import (
     add_pinned_file,
     list_pinned_items,
+    pinned_files_path,
     remove_pinned_file,
     reorder_pinned_files,
     update_pinned_meta,
@@ -54,9 +56,16 @@ from utils.copy_path import (
 from utils.drag_export import cleanup_drag_export, create_folder_zip
 from utils.git_info import enrich_items_with_git
 from utils.preview import build_item_preview
+from utils.snapshot_cache import (
+    compute_sources_fingerprint,
+    load_cached_snapshot,
+    save_cached_snapshot,
+)
+from utils.storage import consume_storage_warnings, xdg_data_home
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items, inspect_databases
 from xbel_logic.extract_items import get_xbel_recent_items
+from xbel_logic.kactivities import kactivities_db_path
 
 
 def emit(payload: dict[str, Any]) -> None:
@@ -508,7 +517,32 @@ def _dispatch_open_actions(args: argparse.Namespace) -> int | None:
     return None
 
 
+def _snapshot_source_paths(db_override: str | None) -> list[Path]:
+    kact_db = kactivities_db_path()
+    paths: list[Path] = [
+        config_path(),
+        history_path(),
+        pinned_files_path(),
+        xdg_data_home() / "recently-used.xbel",
+        kact_db,
+        Path(f"{kact_db}-wal"),
+    ]
+    if db_override:
+        override_path = Path(db_override).expanduser()
+        paths.append(override_path)
+        paths.append(Path(f"{override_path}-wal"))
+    else:
+        for _source, candidate in db_locator.db_candidates(
+            force_refresh=False
+        ):
+            if candidate.exists():
+                paths.append(candidate)
+                paths.append(Path(f"{candidate}-wal"))
+    return paths
+
+
 def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
+    consume_storage_warnings()
     config = load_config()
     limit = (
         args.limit
@@ -523,6 +557,21 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
     db_override = args.db or (config["vscode_db_path"] or None)
     excluded_dirs = list(config["excluded_directories"])
     excluded_exts = list(config["excluded_extensions"])
+
+    fingerprint = compute_sources_fingerprint(
+        _snapshot_source_paths(db_override),
+        {
+            "limit": limit,
+            "include_missing": include_missing,
+            "db_override": db_override or "",
+        },
+    )
+    if not args.force_refresh:
+        cached = load_cached_snapshot(fingerprint)
+        if cached is not None:
+            storage_warnings = consume_storage_warnings()
+            if not storage_warnings:
+                return cached
 
     recent_files, recent_dirs = get_xbel_recent_items(
         limit=limit,
@@ -582,7 +631,8 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         recent_files, recent_dirs, history, limit=limit
     )
 
-    return {
+    all_errors = [*vscode_errors, *consume_storage_warnings()]
+    payload = {
         "ok": len(vscode_errors) == 0 or len(vscode_items) > 0,
         "config": config,
         "configPath": str(config_path()),
@@ -619,8 +669,11 @@ def _collect_recent_payload(args: argparse.Namespace) -> dict[str, Any]:
         "favorites": favorites,
         "aliases": aliases,
         "notes": notes,
-        "errors": vscode_errors,
+        "errors": all_errors,
     }
+    if not all_errors:
+        save_cached_snapshot(fingerprint, payload)
+    return payload
 
 
 def main(argv: list[str] | None = None) -> int:
