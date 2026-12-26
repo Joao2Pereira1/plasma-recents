@@ -108,26 +108,31 @@ Open any item's directory in your detected terminal, or copy its path, name, fil
 
 ## Features
 
-- 📁 **Recent Files & Folders** — reads KDE's `recently-used.xbel` with relative timestamps and missing-item validation (`NOT FOUND` badge).
+- 📁 **Recent Files & Folders (`XBEL` + `kactivitymanagerd`)** — combines KDE's `recently-used.xbel` (sorted by timestamp before applying `limit`) with read-only copies of `kactivitymanagerd` to capture PDFs and files missed by XBEL, with canonical symlink deduplication, relative timestamps, and missing-item validation (`NOT FOUND` badge).
 - 💻 **VS Code Integration** — tracks recent files, folders, and workspaces from VS Code, Insiders, Code - OSS, and VSCodium with cached database discovery (1-hour TTL) and SQLite `-wal`/`-shm` support.
+- 🌿 **Git Repository & Branch Detection** — identifies `.git` repositories (including worktrees and submodules) directly from `.git/HEAD` without spawning `git`, showing `folder-git` icons and a compact branch badge.
 - 🔥 **Most Used (Frecency)** — ranks items by combining access frequency and recency with exponential decay.
 - ⭐ **Favorites** — star items to keep them at the top of their tab even if they age out of external history, highlighted with a high-contrast gold accent bar and star badge.
 - 📌 **Pinned Files & Folders** — maintain a curated, manually ordered list of local files and folders in its own tab (`Add File…` / `Add Folder…`, context menu, external drop, and internal drag or `↑`/`↓` reordering with search-active protection).
+- 📝 **Universal Notes & Deadlines (`Ctrl+E`)** — attach a short note and optional due date to any item across all 5 tabs (synced everywhere via `history.json`), shown in a clickable 2-line strip with automatic urgency colors (neutral `>3d` → amber `≤3d / Today` → red `Overdue`), flexible date input (`20`, `20/12`, `YYYY-MM-DD`), quick buttons (`Today`, `Tomorrow`, `+3d`, `+7d`), and one-click hover clear (`×`).
+- 👁️ **Quick Preview (`Space`)** — press `Space` (configurable via `preview_shortcut`) or use **Preview** in the context menu to inspect text/code (up to 32 KB), rendered Markdown, images, folder contents, and optional PDF first-page previews via `pdftoppm`.
+- 🏷️ **Local Aliases, Native Icons & Neutral Badges** — rename any item locally via **Rename (Alias)…** (searchable without renaming on disk), display native KDE/Breeze MIME icons alongside clean theme-neutral badges by default (colorful category/project badges remain opt-in via `colored_badges`).
 - 🖱️ **Drag and Drop** — drag files directly from **Files** or **Pinned** to compatible applications, or use **ZIP & Drag** on folders to quickly export a clean temporary archive (`ZIP_STORED`, excluding hidden files, common generated/dependency directories, and symlinks; capped at **80 MB** / **2,000 files** with clear error alerts; retained for 24 hours after an accepted drop and cleaned up immediately if canceled).
-- 📋 **Rich Clipboard Actions** — copy the item's full path (**Copy Path**), filename (**Copy Name**), UTF-8 text file content (**Copy Content**, up to 5 MB with binary detection), or a folder's file names as a single space-separated line (**Copy File List**, e.g. `file1.txt file2.txt`).
-- 📂 **Smart Open With** — filters applications by MIME type / directory support, sorts them by usage frequency per file type, and runs CLI editors (`nvim`, `vim`, `micro`, `nano`, etc.) inside your terminal emulator.
+- 📋 **Rich Clipboard Actions** — copy the item's full path (**Copy Path**, `Ctrl+Shift+C`), filename (**Copy Name**), UTF-8 text file content (**Copy Content**, up to 5 MB with binary detection), or a folder's file names as a single space-separated line (**Copy File List**, `Ctrl+Alt+C`).
+- 📂 **Smart Open With & Edit in Terminal** — filters applications by MIME type (reading `MimeType=` from `.desktop` files and smart category defaults so code editors don't appear for `.pdf` files), sorts by usage frequency per file type, runs CLI editors inside your terminal, and offers a direct **Edit in Terminal** action.
 - ⌨️ **Open in Terminal & Containing Folder** — automatically detects your terminal (`config.json`, `xdg-terminal-exec`, `$TERMINAL`, KDE settings, or installed fallback).
-- 🔎 **Fuzzy Search & Keyboard Shortcuts** — `Ctrl+F` (and auto-focus on popup open) to search with live match counter (`N / total`), `↑`/`↓` to navigate, `Enter` to open, `Shift+Enter` to open containing folder, `Ctrl+1`–`Ctrl+5` to switch tabs, `F5` to force refresh, and `Escape` to clear search or close the popup.
-- ⚙️ **Plasma 6 Settings Page** — configure item limits, pagination, visible tabs (with guard against hiding all tabs), excluded directories, missing-item display, terminal, auto-refresh interval, and custom `state.vscdb` path with live validation.
+- 🔎 **Structured + Fuzzy Search & Inline Filters** — combine fuzzy search with `ext:`, `tipo:`/`type:`, `modificado:`/`modified:`, `projeto:`/`project:`, `has:note`/`tem:nota`, `has:due`/`tem:prazo`, and `-exclude`, plus inline Type and Time filter buttons and full keyboard navigation (`Ctrl+F`, `↑`/`↓`, `Enter`, `Shift+Enter`, `Ctrl+1`–`Ctrl+5`, `Ctrl+E`, `Space`, `F5`, `Escape`).
+- ⚡ **Instant Optimistic UI** — favoriting, pinning, renaming aliases, editing notes/deadlines, and reordering Pinned items update immediately in memory with automatic rollback on error.
+- ⚙️ **Plasma 6 Settings Page** — configure item limits, pagination, visible tabs, neutral/colored badges, excluded directories and file extensions (`excluded_extensions`), missing-item display, terminal, CLI editor, preview shortcut, auto-refresh interval, and custom `state.vscdb` path with live validation.
 
 ## Planned Features (Roadmap)
 
-- **Multi-select & Batch Actions** — select multiple items (`Ctrl+Click` / `Shift+Click`) to batch-copy paths, toggle favorites, or pin/unpin files.
-- **Hide Items from Recent Lists** — locally hide specific paths from recent tabs without modifying KDE/VS Code history, with restore controls in settings.
-- **Permanent Folder ZIP Export (`Export ZIP…`)** — save a recent folder as a permanent `.zip` archive to a chosen destination.
-- **Git Repository Status** — display the current branch (reading `.git/HEAD` directly) and on-demand working tree / remote ahead-behind status for project folders.
-- **KDE MIME Icons, Rich Tooltips & Date Grouping** — theme MIME icons per file type, file metadata tooltips (size & modification date), chronological date groups (*Today*, *Yesterday*, *This week*), and configurable row density (*Compact* / *Comfortable*).
-- **Backup, Diagnostics & Corrupted JSON Recovery** — archive invalid JSON files with UI warning instead of overwriting, export/import widget data, and copy a diagnostic version/database report.
+- **Modular Settings & Custom Shortcuts (`RF-113`, `RF-114`)** — split settings into **General**, **Exclusions**, and **Shortcuts** tabs with conflict detection, defaults reset, and `Delete` to unpin.
+- **Expanded IDE Support (`RF-116`, `RF-119`)** — detect and open recent projects in their source IDE across VS Code forks (**Antigravity IDE**, **Cursor**, **Windsurf**) and later **Zed** / **JetBrains**.
+- **Hide Items from Recent Lists (`RF-62`)** — locally hide specific paths from recent tabs without modifying KDE/VS Code history, with restore controls in **Exclusions**.
+- **Multi-select & Batch Actions (`RF-61`)** — select multiple items (`Ctrl+Click` / `Shift+Click`) to batch-copy paths, toggle favorites, or pin/unpin files.
+- **Permanent Folder ZIP Export (`RF-63`)** — save a recent folder as a permanent `.zip` archive to a chosen destination.
+- **Performance & UX Polish** — `mtime`-indexed snapshot cache, popup reopen debounce, cross-tab search (*Found in other tabs*), temporary Undo toast, chronological date grouping, and backup/diagnostics.
 
 ## Dependencies
 
@@ -138,6 +143,7 @@ Plasma Recents uses only the Python 3 standard library (no third-party Python pa
 - **kpackagetool6** — used by `installer.sh` to install and upgrade the package.
 - **wl-copy** (Wayland) or **xclip** (X11) — used for clipboard actions (Copy Path, Name, Content, and File List).
 - **xdg-open** — used for the default system handler.
+- **pdftoppm** *(optional)* — used for rendering the first page of PDFs in Quick Preview.
 
 ## Installation
 
@@ -178,10 +184,14 @@ The backend exposes a JSON CLI for development and debugging (`python3 src/conte
 | `--apps-path` / `--add-app PATH [--app-name NAME]`                     | Show `apps.json` path or register an executable / `.desktop` entry                          |
 | `--open PATH --app APP`                                                | Validate and open a path with an application                                                |
 | `--open-folder PATH` / `--open-terminal PATH`                          | Open containing folder or terminal at the item's directory                                  |
+| `--edit-in-terminal PATH`                                              | Open a file directly in a CLI editor inside the user's terminal                             |
+| `--preview PATH`                                                       | Build a lightweight preview payload (text, Markdown, image, folder, or optional PDF page 1) |
 | `--copy-path PATH`                                                     | Copy a path or label to the system clipboard                                                |
 | `--copy-content PATH`                                                  | Copy a UTF-8 text file's content to the clipboard (max 5 MB)                                |
 | `--copy-folder-files PATH`                                             | Copy direct non-hidden file names in a folder as a single space-separated line              |
 | `--toggle-favorite PATH`                                               | Add or remove a path in `history.json` favorites                                            |
+| `--set-alias PATH --alias NAME`                                        | Set or clear a local display alias in `history.json`                                        |
+| `--set-note PATH --note TEXT --due-date YYYY-MM-DD`                    | Set or clear a universal note and optional due date in `history.json`                       |
 | `--add-pinned PATH` / `--remove-pinned PATH` / `--reorder-pinned JSON` | Manage the independent `pinned.json` list                                                   |
 | `--create-folder-zip PATH` / `--cleanup-drag-export TOKEN`             | Create or remove temporary ZIP archives for folder drag-and-drop                            |
 | `--config-path` / `--get-config` / `--set-config JSON`                 | Inspect or update validated `config.json` settings                                          |
@@ -190,15 +200,15 @@ The backend exposes a JSON CLI for development and debugging (`python3 src/conte
 
 All widget-owned files follow XDG base directories and are written atomically:
 
-| Location                                                     | Purpose                                                                                                                                                     |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.config/recents-tracker-widget/config.json`               | Widget preferences (`max_items`, `page_size`, `show_missing_files`, `vscode_db_path`, `excluded_directories`, `show_*_tab`, `terminal`, `refresh_interval`) |
-| `~/.config/recents-tracker-widget/apps.json`                 | Applications available in **Open With**                                                                                                                     |
-| `~/.config/recents-tracker-widget/history.json`              | Favorites, app usage counts, and frecency timestamps                                                                                                        |
-| `~/.config/recents-tracker-widget/pinned.json`               | Independent curated Pinned files and folders                                                                                                                |
-| `~/.cache/recents-tracker-widget/vscode_installs_cache.json` | Cached VS Code database discovery                                                                                                                           |
-| `~/.cache/recents-tracker-widget/drag-exports/`              | Private temporary folder ZIP exports (24-hour retention)                                                                                                    |
-| `~/.local/state/recent-tracker/widget.log`                   | Rotating diagnostic log (max 1 MB)                                                                                                                          |
+| Location                                                     | Purpose                                                                                                                                                                                  |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.config/recents-tracker-widget/config.json`               | Widget preferences (`max_items`, `page_size`, `show_missing_files`, `colored_badges`, `vscode_db_path`, `excluded_directories`, `excluded_extensions`, `show_*_tab`, `terminal`, `terminal_editor`, `preview_shortcut`, `refresh_interval`) |
+| `~/.config/recents-tracker-widget/apps.json`                 | Applications available in **Open With**                                                                                                                                                  |
+| `~/.config/recents-tracker-widget/history.json`              | Favorites, app usage counts, frecency timestamps, local `aliases`, and universal `notes` (`note` + `due_date`)                                                                           |
+| `~/.config/recents-tracker-widget/pinned.json`               | Independent curated Pinned files and folders                                                                                                                                             |
+| `~/.cache/recents-tracker-widget/vscode_installs_cache.json` | Cached VS Code database discovery (1-hour TTL)                                                                                                                                           |
+| `~/.cache/recents-tracker-widget/drag-exports/`              | Private (`0700`) temporary folder ZIP exports (24-hour retention)                                                                                                                        |
+| `~/.local/state/recent-tracker/widget.log`                   | Rotating diagnostic log (max 2 MB × 4 files, ~8 MB cap; override level with `RECENTS_TRACKER_LOG_LEVEL=DEBUG`)                                                                           |
 
 ## Development and Testing
 

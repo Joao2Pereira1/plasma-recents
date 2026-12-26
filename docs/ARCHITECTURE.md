@@ -1,6 +1,6 @@
 # Architecture — Plasma Recents
 
-Última atualização: 2026-12-26 (v1.5.0)
+Última atualização: 2026-12-26 (v1.5.0+)
 
 ## Overview
 
@@ -12,13 +12,21 @@
 ```text
 KDE Plasma 6
    │
-   ├── src/contents/ui/main.qml           (orchestrator, tabs, shortcuts, optimistic state)
+   ├── src/contents/ui/main.qml           (orchestrator, tabs, optimistic actions)
    ├── src/contents/ui/configGeneral.qml  (Plasma 6 settings page)
-   ├── src/contents/ui/js/itemUtils.js    (structured+fuzzy search, dates, optimistic helpers)
+   ├── src/contents/ui/js/
+   │    ├── itemUtils.js                  (file categories, KDE MIME icons, project colors)
+   │    ├── dateUtils.js                  (relative times, due-date badges, flexible parser)
+   │    ├── searchUtils.js                (structured filters + fuzzy matcher)
+   │    └── itemStateUtils.js             (normalization + pure optimistic state helpers)
    └── src/contents/ui/components/
         ├── BackendClient.qml             (DataSource JSON-over-CLI bridge + shQuote)
-        ├── RecentItemDelegate.qml        (item card, clickable note/deadline strip, drag)
-        ├── ItemMenus.qml                 (Open With, context menu, Alias & Note/Deadline dialogs)
+        ├── SearchFilterBar.qml           (search field, Type/Time filter menus, match count)
+        ├── ShortcutController.qml        (centralized popup keyboard shortcuts)
+        ├── RecentItemDelegate.qml        (item card, clickable note/deadline strip, actions)
+        ├── ItemDragHandle.qml            (file drag & temporary folder ZIP state machine)
+        ├── ItemMenus.qml                 (Open With, context menu, Add Pinned menu)
+        ├── ItemDialogs.qml               (Rename Alias, Note/Deadline & file/folder pickers)
         ├── PreviewOverlay.qml            (quick preview overlay: text, MD, image, folder, PDF)
         ├── PinnedDropArea.qml            (drop import & pinned reordering)
         └── PlasmoidIcon.qml              (panel icon)
@@ -27,18 +35,19 @@ KDE Plasma 6
              ▼
    src/contents/scripts/main.py           (CLI parser & domain dispatchers)
         ├── utils/storage.py              (XDG paths, safe_sqlite_copy, atomic JSON, validation)
-        ├── utils/blacklist.py            (system + user excluded directories & extensions)
+        ├── utils/blacklist.py            (cached BlacklistFilter for dirs & extensions)
         ├── utils/copy_path.py            (Wayland/X11 clipboard: path, content, folder files)
         ├── utils/drag_export.py          (ZIP_STORED private temp folder ZIPs, 80 MB / 2000 limit)
-        ├── utils/git_info.py             (reads .git/HEAD & worktrees without spawning git)
+        ├── utils/git_info.py             (reads .git/HEAD & worktrees with shared refresh cache)
         ├── utils/preview.py              (on-demand preview builder; optional pdftoppm for PDF)
+        ├── app_catalog.py                (unified app names, default args & MIME groups)
         ├── config_loader.py              (config.json validation & defaults)
         ├── history.py                    (history.json: favorites, usage, frecency, aliases, notes)
         ├── pinned_store.py               (pinned.json: curated ordered files & folders)
-        ├── open_with_app.py              (apps.json, MIME filtering, .desktop parsing, launching)
+        ├── open_with_app.py              (apps.json CRUD, .desktop parsing, MIME & launching)
         ├── terminal.py                   (terminal detection & CLI editors / Edit in Terminal)
         ├── logger.py                     (RotatingFileHandler 2 MB × 4, RECENTS_TRACKER_LOG_LEVEL)
-        ├── vscode_logic/                 (registry, cached DB locator, SQLite reader)
+        ├── vscode_logic/                 (cached registry, cached DB locator, SQLite reader)
         └── xbel_logic/                   (KDE recently-used.xbel + kactivitymanagerd merger)
 ```
 
@@ -62,10 +71,11 @@ See [payload_example.json](./payload_example.json) for a sample default JSON pay
 
 ## Optimistic UI State Model
 
-Local item mutations (`--toggle-favorite`, `--add-pinned`/`--remove-pinned`, `--reorder-pinned`, `--set-alias`, `--set-note`) update QML arrays immediately via pure immutable helpers in `itemUtils.js` (`applyFavoriteToItems`, `applyAliasToItems`, `applyPinnedMetaToItems`, `reorderItemsByPaths`, `applyPinnedToggleToItems`) and call `applyFilter()`. Backend errors automatically roll back the affected item without triggering a full `refresh(false)`.
+Local item mutations (`--toggle-favorite`, `--add-pinned`/`--remove-pinned`, `--reorder-pinned`, `--set-alias`, `--set-note`) update QML arrays immediately via pure immutable helpers in `itemStateUtils.js` (`applyFavoriteToItems`, `applyAliasToItems`, `applyNoteToItems`, `reorderItemsByPaths`, `applyPinnedToggleToItems`) and call `applyFilter()`. Backend errors automatically roll back the affected item without triggering a full `refresh(false)`.
 
 ## Extending the Project
 
+- **Add a known Open With app**: add one entry to `APP_CATALOG` in `src/contents/scripts/app_catalog.py`.
 - **Add a VS Code / IDE variant**: add one entry to `VSCODE_REGISTRY` in `src/contents/scripts/vscode_logic/vscode_registry.py`.
 - **Add a CLI action**: implement logic in its domain module, wire it in a dispatcher in `src/contents/scripts/main.py`, and call it through `BackendClient.callJson()` from QML.
 - **Verify changes**: see [COMMANDS.md](./COMMANDS.md) (`bash .githooks/pre-push`).

@@ -64,17 +64,19 @@ Keep each branch focused on a single change. Avoid combining unrelated features,
 
 ## Commits
 
-Write clear and concise commit messages that describe the change.
+Write clear, concise commit messages in English following [Conventional Commits](https://www.conventionalcommits.org/) (`<type>(<scope>): <summary>`).
 
 Prefer small, logical commits instead of large commits containing several unrelated changes.
 
 Examples:
 
 ```text
-Add copy path action
-Fix blacklisted path detection
-Update installation instructions
-Refactor recent item extraction
+feat(ui): add universal note and deadline strip with Ctrl+E
+fix(logging): enable 2 MB log rotation and demote per-refresh noise to DEBUG
+perf(ui): apply optimistic in-memory updates for item mutations
+refactor(backend): extract unified app_catalog and shared git cache
+test(notes): add unit and CLI tests for universal item notes
+docs(readme): update features and CLI documentation for v1.5.0
 ```
 
 Avoid vague commit messages such as:
