@@ -1,9 +1,9 @@
 # Estado do projeto — Plasma Recents
 
-Última atualização: 2026-12-26
+Última atualização: 2026-12-30
 
 ## Concluído
-- **Desempenho, fiabilidade e pesquisa cross-tab (2026-12-26)**:
+- **v1.6.0 (2026-12-26)** — desempenho, fiabilidade e pesquisa cross-tab:
   - **RF-69 / RNF-06**: arquivamento automático de JSON corrompido (`*.corrupt.<YYYYMMDD-HHMMSS>.json`) antes de sobrescrever em `utils/storage.py` + avisos no `alertBanner`.
   - **RNF-44 + RNF-45**: cache de snapshot em disco indexado por `mtime`/tamanho/inode (`utils/snapshot_cache.py`, TTL 5 min) e debounce de 5 s ao reabrir o popup em `main.qml`.
   - **RF-118**: pesquisa cross-tab (*"Found in other tabs"*) com `findMatchesInOtherTabs()` em `searchUtils.js` e `CrossTabMatchesBar.qml`.
@@ -17,7 +17,7 @@
 - **Qualidade**: 103 testes `pytest` a passar, CI em `.github/workflows/ci.yml` e `.githooks/pre-push` ativo.
 
 ## Em curso
-- Preparação de commits para RF-69, RNF-44/45 e RF-118.
+- Nenhuma tarefa em aberto; `main` limpa e sincronizada na `v1.6.0`. Histórico local (`docs/HISTORY.md` / `docs/history/`) configurado fora do Git em `.git/info/exclude`.
 
 ## Por começar
 - **RF-114**: Dividir as definições do Plasma em separadores dedicados (**General**, **Exclusions**, **Shortcuts**).
@@ -31,7 +31,6 @@
 - Nenhum bloqueio ativo.
 
 ## Próximos passos
-1. Fazer commits separados de RF-69, RNF-44/45, RF-118 e documentação.
-2. Implementar **RF-114** (configurações modulares: General, Exclusions, Shortcuts) e **RF-113** (atalhos personalizáveis + `Delete` em Pinned).
-3. Implementar **RF-116 + RF-119** (suporte a Antigravity IDE, Cursor e Windsurf com abertura no IDE de origem).
-4. Implementar **RF-62** (ocultar itens individuais geridos na nova aba Exclusions).
+1. Implementar **RF-114** (configurações modulares: General, Exclusions, Shortcuts) e **RF-113 / RF-64** (atalhos personalizáveis + `Delete` em Pinned).
+2. Implementar **RF-62** (ocultar itens individuais geridos na nova aba Exclusions).
+3. Implementar **RF-116 + RF-119** (suporte a Antigravity IDE, Cursor e Windsurf com identificação e abertura no IDE de origem).
