@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
+### Security
+
+* **No-Network Markdown Previews (`utils/preview.py`)**: Sanitize remote Markdown (`![alt](https?://...)`) and HTML (`<img ...>`) image references in memory before sending preview content to QML, without ever modifying original files on disk.
+* **Safer `--app` Fallback (`open_with_app.py`)**: Restrict unregistered free-command fallback in `resolve_app_command()` to a single valid executable without extra arguments and reject shell interpreters (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`); custom multi-argument commands continue to work when registered in `apps.json` or `VSCODE_REGISTRY`.
+* **Private State Permissions (`utils/storage.py`)**: Create widget config and cache directories with `0700` permissions and apply `0600` permissions before atomic replacement in `write_json_atomic()`.
+* **Defensive I/O & Config Limits (`utils/copy_path.py`, `xbel_logic/extract_items.py`, `config_loader.py`)**: Enforce bounded `max_bytes + 1` reads and a 5-second clipboard timeout in `copy_path.py`, cap `recently-used.xbel` parsing at 20 MB, clamp `max_items` (≤ 500) and `page_size` (≤ 200), and update supported versions in `SECURITY.md` to `1.6.x`.
+
+### Fixed
+
+* **Force-Refresh Snapshot Fingerprint (`recents_service.py`)**: Defer snapshot fingerprint computation until after `fetch_vscode_items(..., force_refresh=True)` completes so newly discovered databases are included in the saved snapshot fingerprint.
+* **Note Sync Error Logging (`recents_service.py`)**: Log warnings when secondary note synchronization between `history.json` and `pinned.json` fails due to a write error.
+
+### Improved
+
+* **Domain & UI Modularity (`recents_service.py`, `ItemActionsController.qml`)**: Extracted payload aggregation, snapshot caching, and note synchronization from `main.py` into `recents_service.py`; extracted backend-mutating actions and optimistic state rollback from `main.qml` into `ItemActionsController.qml` (reducing `main.qml` from 1,826 to 1,149 lines).
+* **Test Coverage & Documentation**: Added 13 new unit and adversarial security tests across `tests/test_recents_service.py`, `tests/test_security.py`, `tests/test_open_with_app.py`, `tests/test_copy_path.py`, and `tests/test_config_loader.py` (116/116 `pytest` passing), and updated `docs/ARCHITECTURE.md`.
+
 ## [1.6.0] - 2026-12-26
 
 ### Added
