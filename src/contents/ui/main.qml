@@ -237,9 +237,9 @@ PlasmoidItem {
         const entry = currentModel.get(root.selectedIndex)
         if (!entry) return
         if (openFolderInstead) {
-            openContainingFolder(entry.display_path)
+            actions.openContainingFolder(entry.display_path)
         } else {
-            openItemPrimary(entry.display_path, entry.display_exists)
+            actions.openItemPrimary(entry.display_path, entry.display_exists)
         }
     }
 
@@ -249,7 +249,7 @@ PlasmoidItem {
         }
         const entry = currentModel.get(root.selectedIndex)
         if (!entry) return
-        copyPath(entry.display_path, "Path copied to clipboard.")
+        actions.copyPath(entry.display_path, "Path copied to clipboard.")
     }
 
     function closePreview() {
@@ -318,9 +318,9 @@ PlasmoidItem {
         const entry = currentModel.get(root.selectedIndex)
         if (!entry) return
         if (ItemUtils.isFolderKind(entry.display_kind)) {
-            copyFolderFiles(entry.display_path, entry.display_exists)
+            actions.copyFolderFiles(entry.display_path, entry.display_exists)
         } else {
-            copyFileContent(entry.display_path, entry.display_exists)
+            actions.copyFileContent(entry.display_path, entry.display_exists)
         }
     }
 
@@ -451,708 +451,31 @@ PlasmoidItem {
         )
     }
 
-    function loadOpenWithApps(forPath, onLoaded) {
-        const args = forPath
-            ? "--list-apps --for-path " + backend.shQuote(forPath)
-            : "--list-apps"
-
-        backend.callJson(
-            args,
-            function(payload) {
-                menus.openWithApps = payload.apps || []
-                menus.appsConfigPath = payload.appsPath || ""
-                if (onLoaded) onLoaded()
-            },
-            function(errMsg) {
-                setStatus(errMsg, true)
-            },
-            "Could not load applications."
-        )
-    }
-
-    function openItemPrimary(targetPath, itemExists) {
-        if (itemExists === false) {
-            setStatus("Item no longer exists.", true)
-            showAlert("Item no longer exists:\n" + targetPath)
-            return
-        }
-        const app = root.currentTabIndex === 0 ? "code" : "default"
-        openPath(targetPath, app)
-    }
-
-    function openPath(targetPath, appCommand) {
-        const app = appCommand && appCommand.length > 0 ? appCommand : "default"
-        const args = "--open " + backend.shQuote(targetPath)
-            + " --app " + backend.shQuote(app)
-        holdPopupDuringLaunch()
-
-        backend.callJson(
-            args,
-            function() {
-                root.alertText = ""
-                setStatus(
-                    app === "default"
-                        ? "Opened with default application."
-                        : "Opened with " + app + ".",
-                    true
-                )
-                closeAfterLaunch()
-            },
-            function(errMsg, payload) {
-                setStatus(errMsg, true)
-                if (payload && payload.missing) {
-                    showAlert("Item no longer exists:\n" + targetPath)
-                } else {
-                    showAlert(errMsg)
-                }
-            },
-            "Could not open the item."
-        )
-    }
-
-    function openContainingFolder(targetPath) {
-        holdPopupDuringLaunch()
-        backend.callJson(
-            "--open-folder " + backend.shQuote(targetPath),
-            function() {
-                root.alertText = ""
-                setStatus("Opened containing folder.", true)
-                closeAfterLaunch()
-            },
-            function(errMsg) {
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not open containing folder."
-        )
-    }
-
-    function openInTerminal(targetPath, itemExists) {
-        if (itemExists === false) {
-            setStatus("Item no longer exists.", true)
-            showAlert("Item no longer exists:\n" + targetPath)
-            return
-        }
-        holdPopupDuringLaunch()
-        backend.callJson(
-            "--open-terminal " + backend.shQuote(targetPath),
-            function() {
-                root.alertText = ""
-                setStatus("Opened in terminal.", true)
-                closeAfterLaunch()
-            },
-            function(errMsg) {
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not open terminal."
-        )
-    }
-
-    function editInTerminal(targetPath, itemExists) {
-        if (itemExists === false) {
-            setStatus("Item no longer exists.", true)
-            showAlert("Item no longer exists:\n" + targetPath)
-            return
-        }
-        holdPopupDuringLaunch()
-        backend.callJson(
-            "--edit-in-terminal " + backend.shQuote(targetPath),
-            function(payload) {
-                root.alertText = ""
-                const ed = payload && payload.editor ? payload.editor : "terminal editor"
-                setStatus("Opened in " + ed + ".", true)
-                closeAfterLaunch()
-            },
-            function(errMsg, payload) {
-                setStatus(errMsg, true)
-                if (payload && payload.missing) {
-                    showAlert("Item no longer exists:\n" + targetPath)
-                } else {
-                    showAlert(errMsg)
-                }
-            },
-            "Could not open file in terminal editor."
-        )
-    }
-
-    function findItemByPath(targetPath) {
-        const lists = [
-            root.vscodeItems,
-            root.filesItems,
-            root.foldersItems,
-            root.mostUsedItems,
-            root.pinnedItems
-        ]
-        for (let listIdx = 0; listIdx < lists.length; ++listIdx) {
-            const list = lists[listIdx]
-            for (let itemIdx = 0; itemIdx < list.length; ++itemIdx) {
-                if (list[itemIdx].path === targetPath) {
-                    return list[itemIdx]
-                }
-            }
-        }
-        return null
-    }
-
-    function applyFavoriteInMemory(targetPath, isFavorite) {
-        root.vscodeItems = ItemStateUtils.applyFavoriteToItems(
-            root.vscodeItems,
-            targetPath,
-            isFavorite,
-            false
-        )
-        root.filesItems = ItemStateUtils.applyFavoriteToItems(
-            root.filesItems,
-            targetPath,
-            isFavorite,
-            false
-        )
-        root.foldersItems = ItemStateUtils.applyFavoriteToItems(
-            root.foldersItems,
-            targetPath,
-            isFavorite,
-            false
-        )
-        root.mostUsedItems = ItemStateUtils.applyFavoriteToItems(
-            root.mostUsedItems,
-            targetPath,
-            isFavorite,
-            true
-        )
-        applyFilter()
-    }
-
-    function applyAliasInMemory(targetPath, aliasText) {
-        root.vscodeItems = ItemStateUtils.applyAliasToItems(
-            root.vscodeItems,
-            targetPath,
-            aliasText
-        )
-        root.filesItems = ItemStateUtils.applyAliasToItems(
-            root.filesItems,
-            targetPath,
-            aliasText
-        )
-        root.foldersItems = ItemStateUtils.applyAliasToItems(
-            root.foldersItems,
-            targetPath,
-            aliasText
-        )
-        root.mostUsedItems = ItemStateUtils.applyAliasToItems(
-            root.mostUsedItems,
-            targetPath,
-            aliasText
-        )
-        root.pinnedItems = ItemStateUtils.applyAliasToItems(
-            root.pinnedItems,
-            targetPath,
-            aliasText
-        )
-        applyFilter()
-    }
-
-    function buildOptimisticPinnedItem(targetPath) {
-        const existing = findItemByPath(targetPath)
-        if (existing) return existing
-        const fallbackName = targetPath.split("/").pop() || targetPath
-        const fallbackKind = ItemUtils.normalizedKind(menus.contextItemKind) === "folder"
-            ? "folder"
-            : "file"
-        return {
-            name: fallbackName,
-            original_name: fallbackName,
-            alias: "",
-            path: targetPath,
-            kind: fallbackKind,
-            exists: true,
-            favorite: false,
-            url: "file://" + targetPath,
-            timestamp: 0,
-            score: 0,
-            base_order: root.pinnedItems.length,
-            is_git: false,
-            git_branch: "",
-            note: "",
-            due_date: ""
-        }
-    }
-
-    function toggleFavorite(targetPath) {
-        const existing = findItemByPath(targetPath)
-        const wasFavorite = existing ? Boolean(existing.favorite) : false
-        const nextFavorite = !wasFavorite
-
-        applyFavoriteInMemory(targetPath, nextFavorite)
-        setStatus(
-            nextFavorite
-                ? "Added to Favorites."
-                : "Removed from Favorites.",
-            true
-        )
-
-        backend.callJson(
-            "--toggle-favorite " + backend.shQuote(targetPath),
-            function(payload) {
-                const confirmedFavorite = Boolean(payload.favorite)
-                const confirmedPath = String(payload.path || targetPath)
-                if (confirmedFavorite !== nextFavorite || confirmedPath !== targetPath) {
-                    applyFavoriteInMemory(confirmedPath, confirmedFavorite)
-                    if (confirmedPath !== targetPath) {
-                        applyFavoriteInMemory(targetPath, confirmedFavorite)
-                    }
-                }
-                setStatus(
-                    confirmedFavorite
-                        ? "Added to Favorites."
-                        : "Removed from Favorites.",
-                    true
-                )
-            },
-            function(errMsg) {
-                applyFavoriteInMemory(targetPath, wasFavorite)
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not update Favorites."
-        )
-    }
-
-    function setPinned(targetPath, shouldPin) {
-        const previousPinned = root.pinnedItems.slice()
-        const alreadyPinned = previousPinned.some(function(item) {
-            return item.path === targetPath
-        })
-        const optimisticItem = buildOptimisticPinnedItem(targetPath)
-        const itemLabel = ItemUtils.isFolderKind(optimisticItem.kind)
-            ? "Folder"
-            : "File"
-
-        root.pinnedMutationVersion += 1
-        const requestVersion = root.pinnedMutationVersion
-
-        root.pinnedItems = ItemStateUtils.applyPinnedToggleToItems(
-            root.pinnedItems,
-            targetPath,
-            shouldPin,
-            optimisticItem
-        )
-        applyFilter()
-        setStatus(
-            shouldPin
-                ? (alreadyPinned
-                    ? itemLabel + " is already pinned."
-                    : itemLabel + " added to Pinned.")
-                : itemLabel + " removed from Pinned.",
-            true
-        )
-
-        const flag = shouldPin ? "--add-pinned " : "--remove-pinned "
-        backend.callJson(
-            flag + backend.shQuote(targetPath),
-            function(payload) {
-                if (requestVersion === root.pinnedMutationVersion
-                        && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemStateUtils.normalizeItemList(
-                        payload.pinned,
-                        "file"
-                    )
-                    applyFilter()
-                }
-                const pinnedEntry = (payload.pinned || []).find(function(item) {
-                    return item.path === targetPath
-                })
-                const itemKind = ItemUtils.normalizedKind(
-                    pinnedEntry ? pinnedEntry.kind : optimisticItem.kind
-                )
-                const label = itemKind === "folder" ? "Folder" : "File"
-                setStatus(
-                    shouldPin
-                        ? (payload.added
-                            ? label + " added to Pinned."
-                            : label + " is already pinned.")
-                        : label + " removed from Pinned.",
-                    true
-                )
-            },
-            function(errMsg) {
-                if (requestVersion === root.pinnedMutationVersion) {
-                    root.pinnedItems = previousPinned
-                    applyFilter()
-                }
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not update Pinned items."
-        )
-    }
-
-    function addPinnedPaths(paths) {
-        const validPaths = paths.filter(function(path) { return Boolean(path) })
-        if (validPaths.length === 0) return
-
-        root.pinnedMutationVersion += 1
-        const requestVersion = root.pinnedMutationVersion
-
-        const args = validPaths.map(function(path) {
-            return "--add-pinned " + backend.shQuote(path)
-        }).join(" ")
-
-        backend.callJson(
-            args,
-            function(payload) {
-                if (requestVersion === root.pinnedMutationVersion
-                        && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemStateUtils.normalizeItemList(payload.pinned, "file")
-                    applyFilter()
-                }
-                if (payload.added_count === 0) {
-                    setStatus("Dropped items are already pinned.", true)
-                } else {
-                    setStatus(
-                        payload.added_count === 1
-                            ? "Item added to Pinned."
-                            : payload.added_count + " items added to Pinned.",
-                        true
-                    )
-                }
-            },
-            function(errMsg, payload) {
-                if (requestVersion === root.pinnedMutationVersion
-                        && payload && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemStateUtils.normalizeItemList(payload.pinned, "file")
-                    applyFilter()
-                }
-                const errors = payload && Array.isArray(payload.errors)
-                    ? payload.errors
-                    : [errMsg]
-                setStatus("Some items could not be added to Pinned.", true)
-                showAlert(errors.join("\n"))
-            },
-            "Could not add dropped items to Pinned."
-        )
-    }
-
-    function savePinnedOrder(orderedPaths) {
-        const previousPinned = root.pinnedItems.slice()
-        root.pinnedMutationVersion += 1
-        const requestVersion = root.pinnedMutationVersion
-
-        root.pinnedItems = ItemStateUtils.reorderItemsByPaths(
-            root.pinnedItems,
-            orderedPaths
-        )
-        applyFilter()
-        setStatus("Pinned order updated.", true)
-
-        backend.callJson(
-            "--reorder-pinned " + backend.shQuote(JSON.stringify(orderedPaths)),
-            function(payload) {
-                if (requestVersion === root.pinnedMutationVersion
-                        && Array.isArray(payload.pinned)) {
-                    root.pinnedItems = ItemStateUtils.normalizeItemList(
-                        payload.pinned,
-                        "file"
-                    )
-                    applyFilter()
-                }
-                setStatus("Pinned order updated.", true)
-            },
-            function(errMsg) {
-                if (requestVersion === root.pinnedMutationVersion) {
-                    root.pinnedItems = previousPinned
-                    applyFilter()
-                }
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not save the Pinned order."
-        )
-    }
-
-    function movePinnedItem(sourcePath, targetPath, placeAfter) {
-        if (root.anyFilterActive) {
-            notifyPinnedReorderBlocked()
-            return
-        }
-        if (sourcePath === targetPath) return
-        const ordered = root.pinnedItems.map(function(item) { return item.path })
-        const sourceIdx = ordered.indexOf(sourcePath)
-        const targetIdx = ordered.indexOf(targetPath)
-        if (sourceIdx < 0 || targetIdx < 0) return
-
-        const moved = ordered.splice(sourceIdx, 1)[0]
-        let insertion = targetIdx + (placeAfter ? 1 : 0)
-        if (sourceIdx < insertion) insertion -= 1
-        ordered.splice(insertion, 0, moved)
-        if (root.selectedIndex === sourceIdx) {
-            root.selectedIndex = insertion
-        }
-        savePinnedOrder(ordered)
-    }
-
-    function shiftPinnedItem(targetPath, offset) {
-        if (root.anyFilterActive) {
-            notifyPinnedReorderBlocked()
-            return
-        }
-        const ordered = root.pinnedItems.map(function(item) { return item.path })
-        const sourceIdx = ordered.indexOf(targetPath)
-        const targetIdx = sourceIdx + offset
-        if (sourceIdx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return
-
-        const moved = ordered.splice(sourceIdx, 1)[0]
-        ordered.splice(targetIdx, 0, moved)
-        if (root.selectedIndex === sourceIdx) {
-            root.selectedIndex = targetIdx
-        }
-        savePinnedOrder(ordered)
-    }
-
-    function setItemAlias(targetPath, aliasText) {
-        const cleanedAlias = String(aliasText || "").trim()
-        const existing = findItemByPath(targetPath)
-        const previousAlias = existing ? String(existing.alias || "") : ""
-
-        root.alertText = ""
-        applyAliasInMemory(targetPath, cleanedAlias)
-        setStatus(
-            cleanedAlias
-                ? "Renamed item to '" + cleanedAlias + "'."
-                : "Custom alias cleared.",
-            true
-        )
-
-        const args = "--set-alias " + backend.shQuote(targetPath)
-            + " --alias " + backend.shQuote(cleanedAlias)
-        backend.callJson(
-            args,
-            function(payload) {
-                const confirmedAlias = String(payload.alias || "")
-                const confirmedPath = String(payload.path || targetPath)
-                if (confirmedAlias !== cleanedAlias || confirmedPath !== targetPath) {
-                    applyAliasInMemory(confirmedPath, confirmedAlias)
-                }
-                setStatus(
-                    confirmedAlias
-                        ? "Renamed item to '" + confirmedAlias + "'."
-                        : "Custom alias cleared.",
-                    true
-                )
-            },
-            function(errMsg) {
-                applyAliasInMemory(targetPath, previousAlias)
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not save alias."
-        )
-    }
-
-    function applyNoteInMemory(targetPath, noteText, dueDateText) {
-        root.vscodeItems = ItemStateUtils.applyNoteToItems(
-            root.vscodeItems,
-            targetPath,
-            noteText,
-            dueDateText
-        )
-        root.filesItems = ItemStateUtils.applyNoteToItems(
-            root.filesItems,
-            targetPath,
-            noteText,
-            dueDateText
-        )
-        root.foldersItems = ItemStateUtils.applyNoteToItems(
-            root.foldersItems,
-            targetPath,
-            noteText,
-            dueDateText
-        )
-        root.mostUsedItems = ItemStateUtils.applyNoteToItems(
-            root.mostUsedItems,
-            targetPath,
-            noteText,
-            dueDateText
-        )
-        root.pinnedItems = ItemStateUtils.applyNoteToItems(
-            root.pinnedItems,
-            targetPath,
-            noteText,
-            dueDateText
-        )
-        applyFilter()
-    }
-
-    function updateItemNote(targetPath, noteText, dueDateText) {
-        const cleanedNote = String(noteText || "").trim()
-        const cleanedDueDate = String(dueDateText || "").trim()
-        const existing = findItemByPath(targetPath)
-        const previousNote = existing ? String(existing.note || "") : ""
-        const previousDueDate = existing ? String(existing.due_date || "") : ""
-
-        root.alertText = ""
-        applyNoteInMemory(targetPath, cleanedNote, cleanedDueDate)
-        setStatus(
-            (cleanedNote || cleanedDueDate)
-                ? "Note / deadline saved."
-                : "Note / deadline cleared.",
-            true
-        )
-
-        const args = "--set-note " + backend.shQuote(targetPath)
-            + " --note " + backend.shQuote(cleanedNote)
-            + " --due-date " + backend.shQuote(cleanedDueDate)
-        backend.callJson(
-            args,
-            function(payload) {
-                const confirmedPath = String(payload.path || targetPath)
-                const confirmedNote = String(payload.note || "")
-                const confirmedDue = String(payload.due_date || "")
-                if (confirmedPath !== targetPath
-                        || confirmedNote !== cleanedNote
-                        || confirmedDue !== cleanedDueDate) {
-                    applyNoteInMemory(confirmedPath, confirmedNote, confirmedDue)
-                }
-                setStatus(
-                    (confirmedNote || confirmedDue)
-                        ? "Note / deadline saved."
-                        : "Note / deadline cleared.",
-                    true
-                )
-            },
-            function(errMsg) {
-                applyNoteInMemory(targetPath, previousNote, previousDueDate)
-                setStatus(errMsg, true)
-                showError(errMsg)
-            },
-            "Could not save note / deadline."
-        )
-    }
-
-    function acceptDroppedUrls(urls) {
-        const paths = []
-        let ignoredCount = 0
-        for (let i = 0; i < urls.length; ++i) {
-            const url = String(urls[i])
-            if (url.startsWith("file://")) {
-                paths.push(backend.localPathFromUrl(url))
-            } else {
-                ignoredCount += 1
-            }
-        }
-        if (ignoredCount > 0) {
-            showAlert("Only local file or folder URLs can be added to Pinned.")
-        }
-        if (paths.length === 0 && ignoredCount === 0) {
-            setStatus("No local items were dropped.", true)
-        }
-        addPinnedPaths(paths)
-    }
-
-    function addOpenWithApp(executablePath) {
-        setStatus("Adding application…", false)
-        backend.callJson(
-            "--add-app " + backend.shQuote(executablePath),
-            function(payload) {
-                setStatus("Application added.", true)
-                loadOpenWithApps(menus.selectedOpenWithPath, null)
-                openPath(
-                    menus.selectedOpenWithPath,
-                    payload.command ? payload.command : executablePath
-                )
-            },
-            function(errMsg) {
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not add application."
-        )
-    }
-
-    function showOpenWithMenu(targetPath, anchorItem, itemExists) {
-        if (itemExists === false) {
-            setStatus("Item no longer exists.", true)
-            showAlert("Item no longer exists:\n" + targetPath)
-            return
-        }
-        menus.selectedOpenWithPath = targetPath
-        loadOpenWithApps(targetPath, function() {
-            menus.popupOpenWith(anchorItem)
-        })
-    }
-
-    function copyPath(value, successMessage) {
-        backend.callJson(
-            "--copy-path " + backend.shQuote(value),
-            function() {
-                setStatus(successMessage || "Path copied to clipboard.", true)
-            },
-            function(errMsg) {
-                setStatus(errMsg, true)
-                showAlert(errMsg)
-            },
-            "Could not copy path."
-        )
-    }
-
-    function copyFileContent(targetPath, itemExists) {
-        if (itemExists === false) {
-            setStatus("Item no longer exists.", true)
-            showAlert("Item no longer exists:\n" + targetPath)
-            return
-        }
-        backend.callJson(
-            "--copy-content " + backend.shQuote(targetPath),
-            function() {
-                root.alertText = ""
-                setStatus("File content copied to clipboard.", true)
-            },
-            function(errMsg, payload) {
-                setStatus(errMsg, true)
-                if (payload && payload.missing) {
-                    showAlert("Item no longer exists:\n" + targetPath)
-                } else {
-                    showAlert(errMsg)
-                }
-            },
-            "Could not copy file content."
-        )
-    }
-
-    function copyFolderFiles(targetPath, itemExists) {
-        if (itemExists === false) {
-            setStatus("Item no longer exists.", true)
-            showAlert("Item no longer exists:\n" + targetPath)
-            return
-        }
-        backend.callJson(
-            "--copy-folder-files " + backend.shQuote(targetPath),
-            function(payload) {
-                root.alertText = ""
-                const count = Number(payload.count || 0)
-                setStatus(
-                    count === 1
-                        ? "Copied 1 file name to clipboard."
-                        : "Copied " + count + " file names to clipboard.",
-                    true
-                )
-            },
-            function(errMsg, payload) {
-                setStatus(errMsg, true)
-                if (payload && payload.missing) {
-                    showAlert("Item no longer exists:\n" + targetPath)
-                } else {
-                    showAlert(errMsg)
-                }
-            },
-            "Could not copy folder file list."
-        )
-    }
-
-    // Shared backend bridge, menus, and timers
+    // Shared backend bridge, actions controller, menus, and timers
     // ------------------------------------------------------------------
     Components.BackendClient {
         id: backend
+    }
+
+    Components.ItemActionsController {
+        id: actions
+        backendClient: backend
+        itemMenus: menus
+        host: root
+
+        onStatusMessage: function(message, highlight) {
+            root.setStatus(message, highlight)
+        }
+        onAlertMessage: function(message) {
+            root.showAlert(message)
+        }
+        onErrorMessage: function(message) {
+            root.showError(message)
+        }
+        onClearAlertRequested: root.alertText = ""
+        onLaunchStarted: root.holdPopupDuringLaunch()
+        onLaunchFinished: root.closeAfterLaunch()
+        onReorderBlockedRequested: root.notifyPinnedReorderBlocked()
     }
 
     Components.ItemMenus {
@@ -1160,64 +483,64 @@ PlasmoidItem {
         currentTabIndex: root.currentTabIndex
 
         onOpenPrimaryRequested: function(path, exists) {
-            root.openItemPrimary(path, exists)
+            actions.openItemPrimary(path, exists)
         }
         onPreviewRequested: function(path, exists) {
             root.openPreview(path, exists)
         }
         onOpenWithRequested: function(path, exists) {
-            root.showOpenWithMenu(path, null, exists)
+            actions.showOpenWithMenu(path, null, exists)
         }
         onOpenAppRequested: function(path, command) {
-            root.openPath(path, command)
+            actions.openPath(path, command)
         }
         onOpenFolderRequested: function(path) {
-            root.openContainingFolder(path)
+            actions.openContainingFolder(path)
         }
         onOpenTerminalRequested: function(path, exists) {
-            root.openInTerminal(path, exists)
+            actions.openInTerminal(path, exists)
         }
         onEditInTerminalRequested: function(path, exists) {
-            root.editInTerminal(path, exists)
+            actions.editInTerminal(path, exists)
         }
         onToggleFavoriteRequested: function(path) {
-            root.toggleFavorite(path)
+            actions.toggleFavorite(path)
         }
         onTogglePinnedRequested: function(path, shouldPin) {
-            root.setPinned(path, shouldPin)
+            actions.setPinned(path, shouldPin)
         }
         onRenameAliasRequested: function(path, alias) {
-            root.setItemAlias(path, alias)
+            actions.setItemAlias(path, alias)
         }
         onUpdateItemNoteRequested: function(path, note, dueDate) {
-            root.updateItemNote(path, note, dueDate)
+            actions.updateItemNote(path, note, dueDate)
         }
         onCopyPathRequested: function(path) {
-            root.copyPath(path, "Path copied to clipboard.")
+            actions.copyPath(path, "Path copied to clipboard.")
         }
         onCopyNameRequested: function(name) {
-            root.copyPath(name, "Name copied to clipboard.")
+            actions.copyPath(name, "Name copied to clipboard.")
         }
         onCopyContentRequested: function(path, exists) {
-            root.copyFileContent(path, exists)
+            actions.copyFileContent(path, exists)
         }
         onCopyFolderFilesRequested: function(path, exists) {
-            root.copyFolderFiles(path, exists)
+            actions.copyFolderFiles(path, exists)
         }
         onAddAppSelected: function(executableUrl) {
-            root.addOpenWithApp(backend.localPathFromUrl(executableUrl))
+            actions.addOpenWithApp(backend.localPathFromUrl(executableUrl))
         }
         onReloadAppsRequested: function(targetPath) {
-            root.loadOpenWithApps(targetPath, null)
+            actions.loadOpenWithApps(targetPath, null)
         }
         onEditAppsRequested: function(configPath) {
-            root.openPath(configPath, "default")
+            actions.openPath(configPath, "default")
         }
         onAddPinnedFileSelected: function(fileUrl) {
-            root.setPinned(backend.localPathFromUrl(fileUrl), true)
+            actions.setPinned(backend.localPathFromUrl(fileUrl), true)
         }
         onAddPinnedFolderSelected: function(folderUrl) {
-            root.setPinned(backend.localPathFromUrl(folderUrl), true)
+            actions.setPinned(backend.localPathFromUrl(folderUrl), true)
         }
         onSelectionDialogStateChanged: function(isOpen) {
             root.selectionDialogOpen = isOpen
@@ -1372,7 +695,7 @@ PlasmoidItem {
             onEscapeActivated: root.handleEscapeAction()
             onRefreshActivated: {
                 root.refresh(true)
-                root.loadOpenWithApps(null, null)
+                actions.loadOpenWithApps(null, null)
             }
             onFocusSearchActivated: fullRoot.focusSearchField()
             onSelectTabActivated: function(visiblePosition) {
@@ -1438,7 +761,7 @@ PlasmoidItem {
                     Controls.ToolTip.text: "Refresh (F5)"
                     onClicked: {
                         root.refresh(true)
-                        root.loadOpenWithApps(null, null)
+                        actions.loadOpenWithApps(null, null)
                     }
                 }
             }
@@ -1657,38 +980,38 @@ PlasmoidItem {
                                 root.selectedIndex = index
                                 listView.forceActiveFocus()
                             }
-                            onOpenPrimary: root.openItemPrimary(
+                            onOpenPrimary: actions.openItemPrimary(
                                 model.display_path,
                                 model.display_exists
                             )
                             onOpenWith: function(anchor) {
-                                root.showOpenWithMenu(
+                                actions.showOpenWithMenu(
                                     model.display_path,
                                     anchor,
                                     model.display_exists
                                 )
                             }
-                            onOpenTerminal: root.openInTerminal(
+                            onOpenTerminal: actions.openInTerminal(
                                 model.display_path,
                                 model.display_exists
                             )
-                            onCopyPath: root.copyPath(
+                            onCopyPath: actions.copyPath(
                                 model.display_path,
                                 "Path copied to clipboard."
                             )
-                            onToggleFavorite: root.toggleFavorite(model.display_path)
+                            onToggleFavorite: actions.toggleFavorite(model.display_path)
                             onEditNote: menus.openNoteDialogForItem(
                                 model.display_path,
                                 model.display_note,
                                 model.display_due_date
                             )
-                            onClearNote: root.updateItemNote(
+                            onClearNote: actions.updateItemNote(
                                 model.display_path,
                                 "",
                                 ""
                             )
                             onShiftPinned: function(offset) {
-                                root.shiftPinnedItem(model.display_path, offset)
+                                actions.shiftPinnedItem(model.display_path, offset)
                             }
                             onPinnedReorderBlocked: root.notifyPinnedReorderBlocked()
                             onOpenContextMenu: function(xPos, yPos) {
@@ -1798,11 +1121,11 @@ PlasmoidItem {
             searchActive: root.anyFilterActive
 
             onMovePinnedRequested: function(sourcePath, targetPath, placeAfter) {
-                root.movePinnedItem(sourcePath, targetPath, placeAfter)
+                actions.movePinnedItem(sourcePath, targetPath, placeAfter)
             }
             onReorderBlocked: root.notifyPinnedReorderBlocked()
             onDroppedUrlsReceived: function(urls) {
-                root.acceptDroppedUrls(urls)
+                actions.acceptDroppedUrls(urls)
             }
         }
 
@@ -1819,7 +1142,7 @@ PlasmoidItem {
             onCloseRequested: root.closePreview()
             onOpenRequested: function(path) {
                 root.closePreview()
-                root.openItemPrimary(path, true)
+                actions.openItemPrimary(path, true)
             }
         }
     }
