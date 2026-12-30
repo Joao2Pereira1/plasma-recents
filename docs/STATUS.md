@@ -3,6 +3,9 @@
 Última atualização: 2026-12-30
 
 ## Concluído
+- **Refatoração arquitetural pré-v1.7.0 (2026-12-30)**:
+  - Extraído `recents_service.py` de `main.py` (agregação de payload, cache de snapshot com fingerprint diferido em `force_refresh`, sincronização de notas com registo de erros) e adicionados 7 testes unitários em `tests/test_recents_service.py`.
+  - Extraído `ItemActionsController.qml` de `main.qml` (ações de backend e rollback otimista) e atualizado `docs/ARCHITECTURE.md`.
 - **v1.6.0 (2026-12-26)** — desempenho, fiabilidade e pesquisa cross-tab:
   - **RF-69 / RNF-06**: arquivamento automático de JSON corrompido (`*.corrupt.<YYYYMMDD-HHMMSS>.json`) antes de sobrescrever em `utils/storage.py` + avisos no `alertBanner`.
   - **RNF-44 + RNF-45**: cache de snapshot em disco indexado por `mtime`/tamanho/inode (`utils/snapshot_cache.py`, TTL 5 min) e debounce de 5 s ao reabrir o popup em `main.qml`.
@@ -14,7 +17,7 @@
   - **Documentação**: criados `AGENTS.md`, `docs/COMMANDS.md` e `docs/STATUS.md`; atualizados `README.md`, `docs/ARCHITECTURE.md`, `docs/payload_example.json` e `CONTRIBUTING.md` para a `v1.5.0`.
 - **v1.5.0 (2026-12-23)**: Apontamentos e prazos universais em todas as abas (`history.json`, `--set-note`), faixa clicável com 2 linhas e progressão automática de cores, diálogo com data flexível e botões rápidos, `Ctrl+E`, `has:note`/`has:due` e atualização otimista nas 5 abas.
 - **v1.4.1 (2026-12-22)**: Rotação real de logs (`2 MB × 4`), remoção de spam por refresh, atualização otimista em memória (`RNF-43`) e badges neutros por defeito (`RF-115`).
-- **Qualidade**: 103 testes `pytest` a passar, CI em `.github/workflows/ci.yml` e `.githooks/pre-push` ativo.
+- **Qualidade**: 110 testes `pytest` a passar, CI em `.github/workflows/ci.yml` e `.githooks/pre-push` ativo.
 
 ## Em curso
 - Nenhuma tarefa em aberto; `main` limpa e sincronizada na `v1.6.0`. Histórico local (`docs/HISTORY.md` / `docs/history/`) configurado fora do Git em `.git/info/exclude`.
