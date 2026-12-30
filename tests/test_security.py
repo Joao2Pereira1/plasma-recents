@@ -114,3 +114,75 @@ def test_metadata_json_has_required_plasma6_fields() -> None:
     assert isinstance(kplugin["Version"], str) and kplugin["Version"].strip()
     assert data["X-Plasma-API-Minimum-Version"] == "6.0"
     assert data["KPackageStructure"] == "Plasma/Applet"
+
+
+def test_markdown_preview_sanitizes_remote_images_without_modifying_file(
+    tmp_path: Path,
+) -> None:
+    from utils.preview import build_item_preview
+
+    original = (
+        "# Notes\n"
+        "![tracker](https://attacker.example/pixel.png)\n"
+        "![](http://attacker.example/empty.gif)\n"
+        '<img src="https://attacker.example/tag.png" width="1" />\n'
+        "[normal link](https://example.com)\n"
+    )
+    md_file = tmp_path / "untrusted.md"
+    md_file.write_text(original, encoding="utf-8")
+
+    res = build_item_preview(str(md_file))
+    assert res["ok"] is True
+    assert res["kind"] == "markdown"
+    assert "attacker.example" not in res["content"]
+    assert "[image: tracker]" in res["content"]
+    assert "[image]" in res["content"]
+    assert "[normal link](https://example.com)" in res["content"]
+    # Original file on disk must remain untouched.
+    assert md_file.read_text(encoding="utf-8") == original
+
+
+def test_resolve_app_command_blocks_unregistered_shells_and_flags(
+    isolated_home: Path,
+) -> None:
+    from open_with_app import resolve_app_command
+
+    for dangerous in ("sh -c id", "bash -c whoami", "sh", "bash"):
+        resolved = resolve_app_command(dangerous)
+        assert Path(resolved[0]).name == "xdg-open"
+
+
+def test_storage_dirs_and_json_files_use_private_permissions(
+    isolated_home: Path,
+) -> None:
+    import stat
+
+    from utils.storage import (
+        widget_cache_dir,
+        widget_config_dir,
+        write_json_atomic,
+    )
+
+    cfg_dir = widget_config_dir()
+    cache_dir = widget_cache_dir()
+    assert stat.S_IMODE(cfg_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(cache_dir.stat().st_mode) == 0o700
+
+    json_file = cfg_dir / "secret_state.json"
+    assert write_json_atomic(json_file, {"note": "private"}) is True
+    assert stat.S_IMODE(json_file.stat().st_mode) == 0o600
+
+
+def test_xbel_parser_skips_oversized_file(
+    isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xbel_logic import extract_items as xbel_mod
+
+    xbel_path = isolated_home / ".local" / "share" / "recently-used.xbel"
+    xbel_path.parent.mkdir(parents=True, exist_ok=True)
+    xbel_path.write_text("<xbel/>", encoding="utf-8")
+
+    monkeypatch.setattr(xbel_mod, "MAX_XBEL_BYTES", 3)
+    files, dirs = xbel_mod.get_xbel_recent_items(limit=10)
+    assert files == []
+    assert dirs == []

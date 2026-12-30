@@ -34,10 +34,19 @@ def test_resolve_app_command_handles_valid_binary(
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     fake_bin.chmod(0o755)
 
-    assert resolve_app_command(f"{fake_bin} --wait") == [
-        str(fake_bin),
-        "--wait",
-    ]
+    # Single unregistered executable is allowed in free fallback.
+    assert resolve_app_command(str(fake_bin)) == [str(fake_bin)]
+
+    # Unregistered multi-arg command falls back safely to xdg-open.
+    assert (
+        Path(resolve_app_command(f"{fake_bin} --wait")[0]).name == "xdg-open"
+    )
+
+    # Multi-arg command registered in apps.json is preserved.
+    write_open_with_apps(
+        [{"name": "My Editor", "command": f"{fake_bin} --wait"}]
+    )
+    assert resolve_app_command("My Editor") == [str(fake_bin), "--wait"]
 
 
 def test_read_open_with_apps_preserves_invalid_json(

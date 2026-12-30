@@ -69,6 +69,10 @@ __all__ = [
     "write_open_with_apps",
 ]
 
+DISALLOWED_FALLBACK_BINARIES = frozenset(
+    {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+)
+
 
 # Return the path to the widget's apps.json file, creating its parent dir.
 def apps_config_path() -> Path:
@@ -206,7 +210,11 @@ def resolve_app_command(
             return command
 
     parts = shlex.split(app)
-    if _is_valid_command(parts):
+    if (
+        len(parts) == 1
+        and Path(parts[0]).name.lower() not in DISALLOWED_FALLBACK_BINARIES
+        and _is_valid_command(parts)
+    ):
         return parts
 
     log.warning(

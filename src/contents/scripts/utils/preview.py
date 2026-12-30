@@ -4,6 +4,7 @@
 
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Any
@@ -27,6 +28,23 @@ IMAGE_EXTENSIONS = {
     ".ico",
 }
 MARKDOWN_EXTENSIONS = {".md", ".markdown"}
+
+_MD_REMOTE_IMAGE_RE = re.compile(
+    r"!\[([^\]]*)\]\(\s*https?://[^)\s]+(?:\s+[\"'][^\"']*[\"'])?\s*\)",
+    re.IGNORECASE,
+)
+_HTML_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+
+
+def _sanitize_markdown_preview(content: str) -> str:
+    """Strip remote image references so Qt MarkdownText makes no requests."""
+
+    def _replace_md_image(match: re.Match[str]) -> str:
+        alt = match.group(1).strip()
+        return f"[image: {alt}]" if alt else "[image]"
+
+    sanitized = _MD_REMOTE_IMAGE_RE.sub(_replace_md_image, content)
+    return _HTML_IMG_TAG_RE.sub("[image]", sanitized)
 
 
 def _pdf_cache_dir() -> Path:
@@ -216,6 +234,8 @@ def _preview_text_or_binary(path: Path, size_bytes: int) -> dict[str, Any]:
     kind = (
         "markdown" if path.suffix.lower() in MARKDOWN_EXTENSIONS else "text"
     )
+    if kind == "markdown":
+        content = _sanitize_markdown_preview(content)
     return {
         "ok": True,
         "kind": kind,
