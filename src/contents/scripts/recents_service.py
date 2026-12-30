@@ -15,6 +15,7 @@ from history import (
     load_history,
     set_item_note,
 )
+from logger import log
 from pinned_store import (
     list_pinned_items,
     pinned_files_path,
@@ -74,11 +75,20 @@ def save_universal_note(
     note_res = set_item_note(path, note=note, due_date=due_date)
     if note_res.get("ok"):
         # Keep legacy pinned.json metadata in sync if the item is pinned.
-        update_pinned_meta(
+        sync_res = update_pinned_meta(
             path,
             note=note_res.get("note", ""),
             due_date=note_res.get("due_date", ""),
         )
+        if (
+            not sync_res.get("ok")
+            and sync_res.get("error") != "Item is not in Pinned."
+        ):
+            log.warning(
+                "Failed to sync note to pinned.json for '%s': %s",
+                path,
+                sync_res.get("error"),
+            )
     return note_res
 
 
@@ -90,12 +100,40 @@ def save_pinned_note(
     """Update a pinned item's note/due_date and sync universal history.json."""
     pinned_res = update_pinned_meta(path, note=note, due_date=due_date)
     if pinned_res.get("ok"):
-        set_item_note(
+        sync_res = set_item_note(
             path,
             note=pinned_res.get("note", ""),
             due_date=pinned_res.get("due_date", ""),
         )
+        if not sync_res.get("ok"):
+            log.warning(
+                "Failed to sync pinned note to history.json for '%s': %s",
+                path,
+                sync_res.get("error"),
+            )
     return attach_pinned_metadata(pinned_res)
+
+
+def _merge_legacy_pinned_notes(
+    notes: dict[str, dict[str, str]],
+    pinned_raw: list[dict[str, Any]],
+) -> dict[str, dict[str, str]]:
+    """Surface legacy pinned.json notes/deadlines across all tabs."""
+    merged = dict(notes)
+    for entry in pinned_raw:
+        entry_path = str(entry.get("path", ""))
+        entry_note = str(entry.get("note", ""))
+        entry_due = str(entry.get("due_date", ""))
+        if (
+            entry_path
+            and (entry_note or entry_due)
+            and entry_path not in merged
+        ):
+            merged[entry_path] = {
+                "note": entry_note,
+                "due_date": entry_due,
+            }
+    return merged
 
 
 def snapshot_source_paths(db_override: str | None) -> list[Path]:
@@ -145,15 +183,17 @@ def collect_recent_payload(
     excluded_dirs = list(config["excluded_directories"])
     excluded_exts = list(config["excluded_extensions"])
 
-    fingerprint = compute_sources_fingerprint(
-        snapshot_source_paths(effective_db),
-        {
-            "limit": effective_limit,
-            "include_missing": effective_missing,
-            "db_override": effective_db or "",
-        },
-    )
+    fingerprint_params = {
+        "limit": effective_limit,
+        "include_missing": effective_missing,
+        "db_override": effective_db or "",
+    }
+    fingerprint: str | None = None
     if not force_refresh:
+        fingerprint = compute_sources_fingerprint(
+            snapshot_source_paths(effective_db),
+            fingerprint_params,
+        )
         cached = load_cached_snapshot(fingerprint)
         if cached is not None:
             storage_warnings = consume_storage_warnings()
@@ -178,24 +218,9 @@ def collect_recent_payload(
     history = load_history()
     favorites = history["favorites"]
     aliases = history.get("aliases", {})
-    notes: dict[str, dict[str, str]] = dict(history.get("notes", {}))
     git_cache: dict[str, tuple[bool, str]] = {}
     pinned_raw = list_pinned_items(git_cache=git_cache)
-
-    # Surface legacy pinned.json notes/deadlines across all tabs too.
-    for entry in pinned_raw:
-        entry_path = str(entry.get("path", ""))
-        entry_note = str(entry.get("note", ""))
-        entry_due = str(entry.get("due_date", ""))
-        if (
-            entry_path
-            and (entry_note or entry_due)
-            and entry_path not in notes
-        ):
-            notes[entry_path] = {
-                "note": entry_note,
-                "due_date": entry_due,
-            }
+    notes = _merge_legacy_pinned_notes(history.get("notes", {}), pinned_raw)
 
     vscode_items = apply_favorites(
         vscode_items,
@@ -260,5 +285,10 @@ def collect_recent_payload(
         "errors": all_errors,
     }
     if not all_errors:
+        if fingerprint is None:
+            fingerprint = compute_sources_fingerprint(
+                snapshot_source_paths(effective_db),
+                fingerprint_params,
+            )
         save_cached_snapshot(fingerprint, payload)
     return payload

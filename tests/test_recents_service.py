@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from history import load_history, set_item_alias
-from pinned_store import add_pinned_file, list_pinned_items
+from pinned_store import add_pinned_file, list_pinned_items, update_pinned_meta
 from recents_service import (
     attach_pinned_metadata,
     collect_recent_payload,
@@ -137,3 +137,84 @@ def test_attach_pinned_metadata_enriches_aliases_and_notes(
     enriched = attach_pinned_metadata({"ok": True, "pinned": list_pinned_items()})
     assert enriched["pinned"][0]["name"] == "Work Notes"
     assert enriched["pinned"][0]["note"] == "check"
+
+
+def test_collect_recent_payload_force_refresh_bypasses_snapshot_cache(
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = {"xbel": 0}
+
+    def count_xbel(**_kwargs: object) -> tuple[list[object], list[object]]:
+        calls["xbel"] += 1
+        return [], []
+
+    monkeypatch.setattr("recents_service.get_xbel_recent_items", count_xbel)
+    monkeypatch.setattr(
+        "recents_service.fetch_vscode_items",
+        lambda **_kwargs: ([], []),
+    )
+
+    collect_recent_payload(force_refresh=False)
+    assert calls["xbel"] == 1
+
+    # Cache hit when force_refresh is False.
+    collect_recent_payload(force_refresh=False)
+    assert calls["xbel"] == 1
+
+    # Cache bypassed when force_refresh is True.
+    collect_recent_payload(force_refresh=True)
+    assert calls["xbel"] == 2
+
+
+def test_collect_recent_payload_surfaces_legacy_pinned_notes(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    doc = tmp_path / "legacy.txt"
+    doc.write_text("legacy", encoding="utf-8")
+    assert add_pinned_file(str(doc))["ok"] is True
+    assert (
+        update_pinned_meta(
+            str(doc), note="legacy note", due_date="2027-04-01"
+        )["ok"]
+        is True
+    )
+
+    monkeypatch.setattr(
+        "recents_service.get_xbel_recent_items",
+        lambda **_kwargs: ([], []),
+    )
+    monkeypatch.setattr(
+        "recents_service.fetch_vscode_items",
+        lambda **_kwargs: ([], []),
+    )
+
+    payload = collect_recent_payload(force_refresh=True)
+    resolved = str(doc.resolve())
+    assert payload["notes"][resolved] == {
+        "note": "legacy note",
+        "due_date": "2027-04-01",
+    }
+    assert payload["pinned"][0]["note"] == "legacy note"
+
+
+def test_save_universal_note_invalid_due_date_does_not_modify_pinned(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    doc = tmp_path / "report.txt"
+    doc.write_text("ok", encoding="utf-8")
+    assert add_pinned_file(str(doc))["ok"] is True
+    assert (
+        save_universal_note(str(doc), note="initial", due_date="2027-05-01")[
+            "ok"
+        ]
+        is True
+    )
+
+    bad = save_universal_note(str(doc), note="changed", due_date="bad-date")
+    assert bad["ok"] is False
+    pinned_entry = list_pinned_items()[0]
+    assert pinned_entry["note"] == "initial"
+    assert pinned_entry["due_date"] == "2027-05-01"
