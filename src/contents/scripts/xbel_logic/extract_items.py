@@ -18,6 +18,7 @@ from utils.storage import (
 from xbel_logic.kactivities import get_kactivity_recent_items
 
 MIME_TAG = "{http://www.freedesktop.org/standards/shared-mime-info}mime-type"
+MAX_XBEL_BYTES = 20 * 1024 * 1024
 
 
 def _resolve_xbel_path() -> str:
@@ -95,6 +96,13 @@ def _read_xbel_candidates(
         return files, dirs
 
     try:
+        if os.path.getsize(xbel_path) > MAX_XBEL_BYTES:
+            log.warning(
+                "Skipping XBEL file exceeding %d bytes: %s",
+                MAX_XBEL_BYTES,
+                xbel_path,
+            )
+            return files, dirs
         tree = ET.parse(xbel_path)
         bookmarks = tree.getroot().findall("bookmark")
         # Sort by timestamp descending; break ties with later XML position.

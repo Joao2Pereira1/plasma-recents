@@ -59,14 +59,26 @@ def xdg_state_home() -> Path:
 # Return the widget config directory, creating it if missing.
 def widget_config_dir() -> Path:
     directory = xdg_config_home() / WIDGET_DIR_NAME
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        directory.chmod(0o700)
+    except OSError as exc:
+        log.debug(
+            "Could not restrict permissions for '%s': %s", directory, exc
+        )
     return directory
 
 
 # Return the widget cache directory, creating it if missing.
 def widget_cache_dir() -> Path:
     directory = xdg_cache_home() / WIDGET_DIR_NAME
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        directory.chmod(0o700)
+    except OSError as exc:
+        log.debug(
+            "Could not restrict permissions for '%s': %s", directory, exc
+        )
     return directory
 
 
@@ -237,6 +249,12 @@ def write_json_atomic(path: Path, payload: Any) -> bool:
             json.dump(payload, handle, indent=4, ensure_ascii=False)
             handle.flush()
             os.fsync(handle.fileno())
+        try:
+            os.chmod(temp_path, 0o600)
+        except OSError as exc:
+            log.debug(
+                "Could not restrict permissions for '%s': %s", temp_path, exc
+            )
         os.replace(temp_path, path)
         return True
     except OSError as exc:

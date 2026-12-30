@@ -145,3 +145,24 @@ def test_copy_folder_files_rejects_empty_missing_and_file(
     empty_res = copy_path.copy_folder_files_result(str(only_subdirs))
     assert empty_res["ok"] is False
     assert "no files" in empty_res["error"].lower()
+
+
+def test_copy_path_handles_clipboard_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    monkeypatch.setattr(copy_path, "get_session_type", lambda: "wayland")
+    monkeypatch.setattr(
+        copy_path.shutil,
+        "which",
+        lambda tool: "/usr/bin/wl-copy" if tool == "wl-copy" else None,
+    )
+
+    def raise_timeout(*_args: Any, **_kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired(cmd=["wl-copy"], timeout=5)
+
+    monkeypatch.setattr(copy_path.subprocess, "run", raise_timeout)
+    result = copy_path.copy_path_result("/tmp/example.txt")
+    assert result["ok"] is False
+    assert "failed to copy" in result["error"].lower()

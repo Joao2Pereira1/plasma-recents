@@ -13,6 +13,9 @@ from utils.storage import (
     write_json_atomic,
 )
 
+MAX_ITEMS_LIMIT = 500
+MAX_PAGE_SIZE_LIMIT = 200
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "max_items": 50,
     "page_size": 16,
@@ -55,10 +58,10 @@ def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
     validated["excluded_extensions"] = []
 
     if _is_positive_int(raw.get("max_items")):
-        validated["max_items"] = raw["max_items"]
+        validated["max_items"] = min(raw["max_items"], MAX_ITEMS_LIMIT)
 
     if _is_positive_int(raw.get("page_size")):
-        validated["page_size"] = raw["page_size"]
+        validated["page_size"] = min(raw["page_size"], MAX_PAGE_SIZE_LIMIT)
 
     if _is_non_negative_int(raw.get("refresh_interval")):
         validated["refresh_interval"] = raw["refresh_interval"]

@@ -11,6 +11,7 @@ from logger import log
 from utils.storage import validate_safe_target_path
 
 MAX_COPY_CONTENT_BYTES = 5 * 1024 * 1024
+CLIPBOARD_TIMEOUT_SECONDS = 5
 
 
 # Return the current graphical session type or infer from display env vars.
@@ -45,9 +46,20 @@ def _copy_text_to_clipboard(text: str, label: str) -> str | None:
         return msg
 
     try:
-        subprocess.run(command, input=text, text=True, check=True)
+        subprocess.run(
+            command,
+            input=text,
+            text=True,
+            check=True,
+            timeout=CLIPBOARD_TIMEOUT_SECONDS,
+        )
         return None
-    except (FileNotFoundError, subprocess.CalledProcessError, OSError) as exc:
+    except (
+        FileNotFoundError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        OSError,
+    ) as exc:
         msg = f"Failed to copy {label} to clipboard: {exc}"
         log.warning(msg)
         return msg
@@ -95,11 +107,19 @@ def copy_file_content_result(
                     f"File is too large to copy (limit: {limit_mb} MB)."
                 ),
             }
-        raw_bytes = path.read_bytes()
+        with open(path, "rb") as handle:
+            raw_bytes = handle.read(max_bytes + 1)
     except OSError as exc:
         msg = f"Could not read file '{path}': {exc}"
         log.warning(msg)
         return {"ok": False, "error": msg}
+
+    if len(raw_bytes) > max_bytes:
+        limit_mb = max(1, round(max_bytes / (1024 * 1024)))
+        return {
+            "ok": False,
+            "error": f"File is too large to copy (limit: {limit_mb} MB).",
+        }
 
     if not raw_bytes:
         return {"ok": False, "error": "File is empty."}

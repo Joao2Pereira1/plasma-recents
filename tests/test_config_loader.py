@@ -90,3 +90,9 @@ def test_save_and_ensure_config_persist_values(isolated_home: Path) -> None:
     assert raw["colored_badges"] is True
     assert load_config()["show_vscode_tab"] is False
     assert load_config()["colored_badges"] is True
+
+
+def test_validate_config_clamps_excessive_limits() -> None:
+    validated = validate_config({"max_items": 999999, "page_size": 5000})
+    assert validated["max_items"] == 500
+    assert validated["page_size"] == 200
