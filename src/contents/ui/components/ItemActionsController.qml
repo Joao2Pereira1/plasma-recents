@@ -131,10 +131,10 @@ Item {
             "--edit-in-terminal " + backendClient.shQuote(targetPath),
             function(payload) {
                 clearAlertRequested()
-                const ed = payload && payload.editor
+                const editorName = payload && payload.editor
                     ? payload.editor
                     : "terminal editor"
-                statusMessage("Opened in " + ed + ".", true)
+                statusMessage("Opened in " + editorName + ".", true)
                 launchFinished()
             },
             function(errMsg, payload) {
@@ -325,6 +325,12 @@ Item {
         )
     }
 
+    function pinnedStatusMessage(shouldPin, alreadyPresent, label) {
+        if (!shouldPin) return label + " removed from Pinned."
+        if (alreadyPresent) return label + " is already pinned."
+        return label + " added to Pinned."
+    }
+
     function setPinned(targetPath, shouldPin) {
         const previousPinned = host.pinnedItems.slice()
         const alreadyPinned = previousPinned.some(function(item) {
@@ -346,11 +352,7 @@ Item {
         )
         host.applyFilter()
         statusMessage(
-            shouldPin
-                ? (alreadyPinned
-                    ? itemLabel + " is already pinned."
-                    : itemLabel + " added to Pinned.")
-                : itemLabel + " removed from Pinned.",
+            pinnedStatusMessage(shouldPin, alreadyPinned, itemLabel),
             true
         )
 
@@ -374,11 +376,7 @@ Item {
                 )
                 const label = itemKind === "folder" ? "Folder" : "File"
                 statusMessage(
-                    shouldPin
-                        ? (payload.added
-                            ? label + " added to Pinned."
-                            : label + " is already pinned.")
-                        : label + " removed from Pinned.",
+                    pinnedStatusMessage(shouldPin, !payload.added, label),
                     true
                 )
             },
