@@ -1,6 +1,6 @@
 # Architecture — Plasma Recents
 
-Última atualização: 2026-12-26 (v1.5.0+)
+Última atualização: 2026-12-30 (v1.6.0+)
 
 ## Overview
 
@@ -12,7 +12,7 @@
 ```text
 KDE Plasma 6
    │
-   ├── src/contents/ui/main.qml           (orchestrator, tabs, optimistic actions)
+   ├── src/contents/ui/main.qml           (visual orchestrator, tabs, preview, layout)
    ├── src/contents/ui/configGeneral.qml  (Plasma 6 settings page)
    ├── src/contents/ui/js/
    │    ├── itemUtils.js                  (file categories, KDE MIME icons, project colors)
@@ -21,6 +21,7 @@ KDE Plasma 6
    │    └── itemStateUtils.js             (normalization + pure optimistic state helpers)
    └── src/contents/ui/components/
         ├── BackendClient.qml             (DataSource JSON-over-CLI bridge + shQuote)
+        ├── ItemActionsController.qml     (backend-mutating actions & optimistic rollback)
         ├── SearchFilterBar.qml           (search field, Type/Time filter menus, match count)
         ├── CrossTabMatchesBar.qml        (clickable match counts in other tabs during search)
         ├── ShortcutController.qml        (centralized popup keyboard shortcuts)
@@ -35,6 +36,7 @@ KDE Plasma 6
              │  python3 main.py <args>  (JSON on stdout)
              ▼
    src/contents/scripts/main.py           (CLI parser & domain dispatchers)
+        ├── recents_service.py            (payload aggregation, snapshot cache, note sync)
         ├── utils/storage.py              (XDG paths, safe_sqlite_copy, atomic JSON, corrupt archiving)
         ├── utils/snapshot_cache.py       (mtime/size/inode disk snapshot cache, 5-min TTL)
         ├── utils/blacklist.py            (cached BlacklistFilter for dirs & extensions)
@@ -74,7 +76,7 @@ See [payload_example.json](./payload_example.json) for a sample default JSON pay
 
 ## Optimistic UI State Model
 
-Local item mutations (`--toggle-favorite`, `--add-pinned`/`--remove-pinned`, `--reorder-pinned`, `--set-alias`, `--set-note`) update QML arrays immediately via pure immutable helpers in `itemStateUtils.js` (`applyFavoriteToItems`, `applyAliasToItems`, `applyNoteToItems`, `reorderItemsByPaths`, `applyPinnedToggleToItems`) and call `applyFilter()`. Backend errors automatically roll back the affected item without triggering a full `refresh(false)`.
+Local item mutations (`--toggle-favorite`, `--add-pinned`/`--remove-pinned`, `--reorder-pinned`, `--set-alias`, `--set-note`) are coordinated by `ItemActionsController.qml`, updating QML arrays immediately via pure immutable helpers in `itemStateUtils.js` (`applyFavoriteToItems`, `applyAliasToItems`, `applyNoteToItems`, `reorderItemsByPaths`, `applyPinnedToggleToItems`) and calling `applyFilter()`. Backend errors automatically roll back the affected item without triggering a full `refresh(false)`.
 
 ## Extending the Project
 
