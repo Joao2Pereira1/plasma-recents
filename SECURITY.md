@@ -6,8 +6,8 @@ Security fixes are applied to the latest stable release line on `main`:
 
 | Version | Supported |
 | --- | --- |
-| `1.6.x` | Yes |
-| `< 1.6.0` | No |
+| `1.7.x` | Yes |
+| `< 1.7.0` | No |
 
 ## Reporting a Vulnerability
 

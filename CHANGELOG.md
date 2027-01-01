@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2027-01-01
+
+### Added
+
+* **Modular Plasma 6 Settings (`RF-114`)**: Split `src/contents/config/config.qml` into three dedicated categories — **General** (`configGeneral.qml`), **Exclusions** (`configExclusions.qml`), and **Shortcuts** (`configShortcuts.qml`) — with partial per-page saving via `--set-config` and responsive `ScrollView` / `Kirigami.FormLayout` layouts.
+* **Customizable Keyboard Shortcuts & Conflict Detection (`RF-113`, `RF-64`)**: Persisted a 10-action `shortcuts` map in `config.json` (backwards-compatible with `preview_shortcut`), added click-to-record `ShortcutCaptureButton.qml`, pure `js/shortcutUtils.js` conflict detection and reset controls, plus `Ctrl+D` (toggle favorite), `Delete` (unpin selected item on Pinned), and `Ctrl+Tab` / `Ctrl+Shift+Tab` (cycle visible tabs) with automatic search-input typing protection.
+* **Hide Individual Recent Items (`RF-62`)**: Added **Hide from Recents** in the context menu (`ItemMenus.qml`) with optimistic in-memory removal and rollback (`ItemActionsController.qml`, `itemStateUtils.js`), `--hide-item` / `--unhide-item` CLI flags, backend filtering in `recents_service.py` (leaving `Pinned` and Favorites in `history.json` intact), and per-item **Restore** / **Restore All** management in the **Exclusions** settings page.
+* Added automated unit and CLI tests covering `shortcuts` validation/sync, `hidden_items` persistence and filtering, and `--hide-item` / `--unhide-item` (`tests/test_config_loader.py`, `tests/test_recents_service.py`, `tests/test_main_cli.py`, 120/120 `pytest` passing).
+
 ## [1.6.1] - 2026-12-30
 
 ### Security
