@@ -9,6 +9,7 @@ import "js/dateUtils.js" as DateUtils
 import "js/itemStateUtils.js" as ItemStateUtils
 import "js/itemUtils.js" as ItemUtils
 import "js/searchUtils.js" as SearchUtils
+import "js/shortcutUtils.js" as ShortcutUtils
 
 // Plasma Recents
 // ----------------------------------------------------------------------------
@@ -203,6 +204,20 @@ PlasmoidItem {
         }
     }
 
+    function cycleVisibleTab(delta) {
+        const tabs = tabVisibilityArray()
+        const visibleIndices = []
+        for (let i = 0; i < tabs.length; ++i) {
+            if (tabs[i]) visibleIndices.push(i)
+        }
+        if (visibleIndices.length <= 1) return
+        const pos = visibleIndices.indexOf(root.currentTabIndex)
+        const base = pos >= 0 ? pos : 0
+        const nextPos = (base + delta + visibleIndices.length)
+            % visibleIndices.length
+        root.currentTabIndex = visibleIndices[nextPos]
+    }
+
     function handleEscapeAction() {
         if (root.previewOpen) {
             root.closePreview()
@@ -324,6 +339,25 @@ PlasmoidItem {
         } else {
             actions.copyFileContent(entry.display_path, entry.display_exists)
         }
+    }
+
+    function toggleFavoriteForSelected() {
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
+        }
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        actions.toggleFavorite(entry.display_path)
+    }
+
+    function unpinSelectedItem() {
+        if (root.currentTabIndex !== 4) return
+        if (root.selectedIndex < 0 || root.selectedIndex >= currentModel.count) {
+            return
+        }
+        const entry = currentModel.get(root.selectedIndex)
+        if (!entry) return
+        actions.setPinned(entry.display_path, false)
     }
 
     function applyFilter() {
@@ -695,7 +729,9 @@ PlasmoidItem {
             previewOpen: root.previewOpen
             dialogOpen: root.selectionDialogOpen
             searchHasFocus: searchFilterBar.searchHasFocus
+            currentTabIndex: root.currentTabIndex
             previewShortcut: String(root.widgetConfig.preview_shortcut || "Space")
+            shortcuts: root.widgetConfig.shortcuts || ({})
 
             onEscapeActivated: root.handleEscapeAction()
             onRefreshActivated: {
@@ -706,9 +742,13 @@ PlasmoidItem {
             onSelectTabActivated: function(visiblePosition) {
                 root.selectVisibleTabAt(visiblePosition)
             }
+            onNextTabActivated: root.cycleVisibleTab(1)
+            onPrevTabActivated: root.cycleVisibleTab(-1)
             onCopyPathActivated: root.copySelectedItemPath()
             onCopyContentOrListActivated: root.copySelectedItemContentOrList()
             onEditNoteActivated: root.openNoteEditorForSelected()
+            onToggleFavoriteActivated: root.toggleFavoriteForSelected()
+            onUnpinSelectedActivated: root.unpinSelectedItem()
             onTogglePreviewActivated: root.togglePreviewForSelected()
         }
 
@@ -924,8 +964,12 @@ PlasmoidItem {
                             root.openSelectedItem(Boolean(event.modifiers & Qt.ShiftModifier))
                         }
                         Keys.onSpacePressed: function(event) {
-                            const seq = String(root.widgetConfig.preview_shortcut || "Space")
-                                .trim().toLowerCase()
+                            const effective = ShortcutUtils.resolveShortcuts(
+                                root.widgetConfig
+                            )
+                            const seq = ShortcutUtils.normalizeShortcut(
+                                effective.preview
+                            )
                             if (seq === "space") {
                                 root.togglePreviewForSelected()
                                 event.accepted = true
