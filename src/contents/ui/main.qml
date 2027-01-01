@@ -67,6 +67,7 @@ PlasmoidItem {
         vscode_db_path: "",
         excluded_directories: [],
         excluded_extensions: [],
+        hidden_items: [],
         show_vscode_tab: true,
         show_files_tab: true,
         show_directories_tab: true,
@@ -75,6 +76,7 @@ PlasmoidItem {
         terminal: "",
         terminal_editor: "",
         preview_shortcut: "Space",
+        shortcuts: ({}),
         colored_badges: false,
         refresh_interval: 0
     })
@@ -514,6 +516,9 @@ PlasmoidItem {
         }
         onUpdateItemNoteRequested: function(path, note, dueDate) {
             actions.updateItemNote(path, note, dueDate)
+        }
+        onHideItemRequested: function(path) {
+            actions.hideItem(path)
         }
         onCopyPathRequested: function(path) {
             actions.copyPath(path, "Path copied to clipboard.")

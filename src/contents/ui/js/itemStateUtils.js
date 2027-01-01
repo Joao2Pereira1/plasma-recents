@@ -176,6 +176,17 @@ function applyPinnedToggleToItems(pinnedItems, targetPath, shouldPin, fallbackIt
     return updated
 }
 
+function removeItemByPath(items, targetPath) {
+    if (!Array.isArray(items) || items.length === 0) return []
+    const remaining = []
+    for (let i = 0; i < items.length; ++i) {
+        if (items[i].path !== targetPath) {
+            remaining.push(items[i])
+        }
+    }
+    return remaining
+}
+
 function normalizeItemList(rawList, defaultKind) {
     const out = []
     if (!rawList) return out

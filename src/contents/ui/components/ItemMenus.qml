@@ -40,6 +40,7 @@ Item {
     signal togglePinnedRequested(string path, bool shouldPin)
     signal renameAliasRequested(string path, string alias)
     signal updateItemNoteRequested(string path, string note, string dueDate)
+    signal hideItemRequested(string path)
     signal copyPathRequested(string path)
     signal copyNameRequested(string name)
     signal copyContentRequested(string path, bool exists)
@@ -284,6 +285,13 @@ Item {
                 menus.contextItemNote,
                 menus.contextItemDueDate
             )
+        }
+
+        Controls.MenuItem {
+            visible: menus.currentTabIndex !== 4
+            text: "Hide from Recents"
+            icon.name: "view-hidden"
+            onTriggered: menus.hideItemRequested(menus.contextItemPath)
         }
 
         Controls.MenuSeparator {}

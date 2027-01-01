@@ -606,6 +606,71 @@ Item {
         )
     }
 
+    function hideItem(targetPath) {
+        if (!targetPath) return
+        const previousVscode = host.vscodeItems.slice()
+        const previousFiles = host.filesItems.slice()
+        const previousFolders = host.foldersItems.slice()
+        const previousMostUsed = host.mostUsedItems.slice()
+
+        clearAlertRequested()
+        host.vscodeItems = ItemStateUtils.removeItemByPath(
+            host.vscodeItems,
+            targetPath
+        )
+        host.filesItems = ItemStateUtils.removeItemByPath(
+            host.filesItems,
+            targetPath
+        )
+        host.foldersItems = ItemStateUtils.removeItemByPath(
+            host.foldersItems,
+            targetPath
+        )
+        host.mostUsedItems = ItemStateUtils.removeItemByPath(
+            host.mostUsedItems,
+            targetPath
+        )
+        host.applyFilter()
+        statusMessage("Item hidden from recents.", true)
+
+        backendClient.callJson(
+            "--hide-item " + backendClient.shQuote(targetPath),
+            function(payload) {
+                const confirmedPath = String(payload.path || targetPath)
+                if (confirmedPath !== targetPath) {
+                    host.vscodeItems = ItemStateUtils.removeItemByPath(
+                        host.vscodeItems,
+                        confirmedPath
+                    )
+                    host.filesItems = ItemStateUtils.removeItemByPath(
+                        host.filesItems,
+                        confirmedPath
+                    )
+                    host.foldersItems = ItemStateUtils.removeItemByPath(
+                        host.foldersItems,
+                        confirmedPath
+                    )
+                    host.mostUsedItems = ItemStateUtils.removeItemByPath(
+                        host.mostUsedItems,
+                        confirmedPath
+                    )
+                    host.applyFilter()
+                }
+                statusMessage("Item hidden from recents.", true)
+            },
+            function(errMsg) {
+                host.vscodeItems = previousVscode
+                host.filesItems = previousFiles
+                host.foldersItems = previousFolders
+                host.mostUsedItems = previousMostUsed
+                host.applyFilter()
+                statusMessage(errMsg, true)
+                alertMessage(errMsg)
+            },
+            "Could not hide item."
+        )
+    }
+
     function acceptDroppedUrls(urls) {
         const paths = []
         let ignoredCount = 0
