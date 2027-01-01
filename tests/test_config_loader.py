@@ -96,3 +96,57 @@ def test_validate_config_clamps_excessive_limits() -> None:
     validated = validate_config({"max_items": 999999, "page_size": 5000})
     assert validated["max_items"] == 500
     assert validated["page_size"] == 200
+
+
+def test_validate_and_save_shortcuts_with_legacy_sync(
+    isolated_home: Path,
+) -> None:
+    from config_loader import DEFAULT_SHORTCUTS
+
+    # Legacy preview_shortcut propagates to shortcuts.preview.
+    legacy = validate_config({"preview_shortcut": "F3"})
+    assert legacy["preview_shortcut"] == "F3"
+    assert legacy["shortcuts"]["preview"] == "F3"
+    assert legacy["shortcuts"]["refresh"] == DEFAULT_SHORTCUTS["refresh"]
+
+    # Partial shortcuts update merges without wiping other keys.
+    saved = save_config({"shortcuts": {"toggle_favorite": "Ctrl+B"}})
+    assert saved["shortcuts"]["toggle_favorite"] == "Ctrl+B"
+    assert saved["shortcuts"]["focus_search"] == "Ctrl+F"
+
+    # Updating shortcuts.preview keeps preview_shortcut in sync.
+    saved_preview = save_config({"shortcuts": {"preview": "Ctrl+Space"}})
+    assert saved_preview["shortcuts"]["preview"] == "Ctrl+Space"
+    assert saved_preview["preview_shortcut"] == "Ctrl+Space"
+
+    # Updating legacy preview_shortcut keeps shortcuts.preview in sync.
+    saved_legacy = save_config({"preview_shortcut": "F4"})
+    assert saved_legacy["preview_shortcut"] == "F4"
+    assert saved_legacy["shortcuts"]["preview"] == "F4"
+
+
+def test_hide_and_unhide_item_persist_normalized_unique_paths(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    from config_loader import hide_item, unhide_item
+
+    target = tmp_path / "secret.txt"
+    target.write_text("x", encoding="utf-8")
+
+    empty_res = hide_item("   ")
+    assert empty_res["ok"] is False
+
+    first = hide_item(str(target))
+    assert first["ok"] is True
+    assert first["added"] is True
+    assert str(target.resolve()) in first["hidden_items"]
+
+    dup = hide_item(str(target))
+    assert dup["ok"] is True
+    assert dup["added"] is False
+    assert len(dup["hidden_items"]) == 1
+
+    restored = unhide_item(str(target))
+    assert restored["ok"] is True
+    assert restored["removed"] is True
+    assert restored["hidden_items"] == []

@@ -218,3 +218,70 @@ def test_save_universal_note_invalid_due_date_does_not_modify_pinned(
     pinned_entry = list_pinned_items()[0]
     assert pinned_entry["note"] == "initial"
     assert pinned_entry["due_date"] == "2027-05-01"
+
+
+def test_collect_recent_payload_filters_hidden_items_but_preserves_pinned(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from config_loader import hide_item
+    from history import load_history, toggle_favorite
+
+    hidden_file = tmp_path / "hide_me.txt"
+    visible_file = tmp_path / "keep_me.txt"
+    hidden_file.write_text("h", encoding="utf-8")
+    visible_file.write_text("v", encoding="utf-8")
+
+    assert toggle_favorite(str(hidden_file))["ok"] is True
+    assert add_pinned_file(str(hidden_file))["ok"] is True
+    assert hide_item(str(hidden_file))["ok"] is True
+
+    monkeypatch.setattr(
+        "recents_service.get_xbel_recent_items",
+        lambda **_kwargs: (
+            [
+                {
+                    "name": hidden_file.name,
+                    "path": str(hidden_file),
+                    "exists": True,
+                    "timestamp": 200,
+                },
+                {
+                    "name": visible_file.name,
+                    "path": str(visible_file),
+                    "exists": True,
+                    "timestamp": 100,
+                },
+            ],
+            [],
+        ),
+    )
+    monkeypatch.setattr(
+        "recents_service.fetch_vscode_items",
+        lambda **_kwargs: (
+            [
+                {
+                    "name": hidden_file.name,
+                    "path": str(hidden_file),
+                    "kind": "file",
+                    "exists": True,
+                }
+            ],
+            [],
+        ),
+    )
+
+    payload = collect_recent_payload(force_refresh=True)
+    assert payload["vscode"] == []
+    assert [item["path"] for item in payload["recent_files"]] == [
+        str(visible_file)
+    ]
+    assert [item["path"] for item in payload["most_used"]] == [
+        str(visible_file)
+    ]
+    # Pinned remains unaffected and favorite is preserved in history.json.
+    assert [item["path"] for item in payload["pinned"]] == [
+        str(hidden_file.resolve())
+    ]
+    assert str(hidden_file.resolve()) in load_history()["favorites"]

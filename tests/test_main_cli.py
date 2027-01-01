@@ -299,3 +299,22 @@ def test_set_note_cli_applies_to_any_item_and_clears(
     payload = json.loads(capsys.readouterr().out)
     assert payload["pinned"][0]["note"] == ""
     assert payload["pinned"][0]["due_date"] == ""
+
+
+def test_hide_and_unhide_item_cli(
+    isolated_home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    doc = tmp_path / "draft.txt"
+    doc.write_text("draft", encoding="utf-8")
+
+    assert main(["--hide-item", str(doc)]) == 0
+    hidden = json.loads(capsys.readouterr().out)
+    assert hidden["ok"] is True
+    assert hidden["hidden"] is True
+    assert str(doc.resolve()) in hidden["hidden_items"]
+
+    assert main(["--unhide-item", str(doc)]) == 0
+    restored = json.loads(capsys.readouterr().out)
+    assert restored["ok"] is True
+    assert restored["hidden"] is False
+    assert restored["hidden_items"] == []
