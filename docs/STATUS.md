@@ -26,7 +26,7 @@
 - **Qualidade**: 120 testes `pytest` a passar, CI em `.github/workflows/ci.yml` e `.githooks/pre-push` ativo.
 
 ## Em curso
-- Preparação da `v1.7.0` (`main` com `RF-114`, `RF-113/RF-64` e `RF-62` concluídos). Histórico local (`docs/HISTORY.md` / `docs/history/`) configurado fora do Git em `.git/info/exclude`.
+- Nenhuma tarefa em aberto; `main` limpa e sincronizada na `v1.7.0`. Histórico local (`docs/HISTORY.md` / `docs/history/`) configurado fora do Git em `.git/info/exclude`.
 
 ## Por começar
 - **RF-116 / RF-119**: Expandir deteção de projetos e abertura pelo IDE de origem para **Antigravity IDE**, **Cursor** e **Windsurf** (Tier 1 `state.vscdb`), e futuramente **Zed** / **JetBrains** (Tier 2).
