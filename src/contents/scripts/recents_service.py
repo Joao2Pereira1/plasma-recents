@@ -27,7 +27,11 @@ from utils.snapshot_cache import (
     load_cached_snapshot,
     save_cached_snapshot,
 )
-from utils.storage import consume_storage_warnings, xdg_data_home
+from utils.storage import (
+    consume_storage_warnings,
+    normalize_local_path,
+    xdg_data_home,
+)
 import vscode_logic.database_locator as db_locator
 from vscode_logic.extract_items import fetch_vscode_items
 from xbel_logic.extract_items import get_xbel_recent_items
@@ -134,6 +138,22 @@ def _merge_legacy_pinned_notes(
                 "due_date": entry_due,
             }
     return merged
+
+
+def _filter_hidden_items(
+    items: list[dict[str, Any]],
+    hidden_set: set[str],
+) -> list[dict[str, Any]]:
+    """Exclude exact user-hidden paths from recent lists (never Pinned)."""
+    if not hidden_set:
+        return items
+    visible: list[dict[str, Any]] = []
+    for item in items:
+        raw_path = str(item.get("path", ""))
+        if raw_path and normalize_local_path(raw_path) in hidden_set:
+            continue
+        visible.append(item)
+    return visible
 
 
 def snapshot_source_paths(db_override: str | None) -> list[Path]:
@@ -243,6 +263,13 @@ def collect_recent_payload(
     most_used = build_most_used_items(
         recent_files, recent_dirs, history, limit=effective_limit
     )
+
+    hidden_set = set(config.get("hidden_items", []))
+    if hidden_set:
+        vscode_items = _filter_hidden_items(vscode_items, hidden_set)
+        recent_files = _filter_hidden_items(recent_files, hidden_set)
+        recent_dirs = _filter_hidden_items(recent_dirs, hidden_set)
+        most_used = _filter_hidden_items(most_used, hidden_set)
 
     all_errors = [*vscode_errors, *consume_storage_warnings()]
     payload = {

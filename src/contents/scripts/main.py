@@ -16,8 +16,10 @@ from typing import Any
 from config_loader import (
     config_path,
     ensure_config,
+    hide_item,
     load_config,
     save_config,
+    unhide_item,
 )
 from history import (
     set_item_alias,
@@ -215,6 +217,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="merge JSON object updates into config.json",
     )
     parser.add_argument(
+        "--hide-item",
+        metavar="PATH",
+        help="hide an exact path from recent lists without touching Pinned",
+    )
+    parser.add_argument(
+        "--unhide-item",
+        metavar="PATH",
+        help="restore a previously hidden path in recent lists",
+    )
+    parser.add_argument(
         "--toggle-favorite",
         metavar="PATH",
         help="toggle a path in history.json favorites",
@@ -372,6 +384,10 @@ def _dispatch_config_actions(args: argparse.Namespace) -> int | None:
             }
         )
         return 0
+    if args.hide_item is not None:
+        return _emit_result(hide_item(args.hide_item))
+    if args.unhide_item is not None:
+        return _emit_result(unhide_item(args.unhide_item))
     return None
 
 
