@@ -7,4 +7,14 @@ ConfigModel {
         icon: "configure"
         source: "configGeneral.qml"
     }
+    ConfigCategory {
+        name: i18n("Exclusions")
+        icon: "edit-delete-remove"
+        source: "configExclusions.qml"
+    }
+    ConfigCategory {
+        name: i18n("Shortcuts")
+        icon: "configure-shortcuts"
+        source: "configShortcuts.qml"
+    }
 }

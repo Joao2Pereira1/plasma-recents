@@ -9,6 +9,7 @@ Controls.ScrollView {
     id: configPage
 
     Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+    contentWidth: availableWidth
 
     property bool unsavedChanges: false
     property string configFilePath: ""
@@ -44,17 +45,6 @@ Controls.ScrollView {
                 vscodeDbField.text = String(cfg.vscode_db_path || "")
                 terminalField.text = String(cfg.terminal || "")
                 terminalEditorField.text = String(cfg.terminal_editor || "")
-                previewShortcutField.text = String(cfg.preview_shortcut || "Space")
-
-                const dirs = Array.isArray(cfg.excluded_directories)
-                    ? cfg.excluded_directories
-                    : []
-                excludedArea.text = dirs.join("\n")
-
-                const exts = Array.isArray(cfg.excluded_extensions)
-                    ? cfg.excluded_extensions
-                    : []
-                excludedExtField.text = exts.join(", ")
                 unsavedChanges = false
                 statusMessage = ""
             },
@@ -76,16 +66,6 @@ Controls.ScrollView {
     }
 
     function saveConfig() {
-        const excluded = excludedArea.text
-            .split("\n")
-            .map(function(line) { return line.trim() })
-            .filter(function(line) { return line.length > 0 })
-
-        const excludedExts = excludedExtField.text
-            .split(/[,\s]+/)
-            .map(function(token) { return token.trim() })
-            .filter(function(token) { return token.length > 0 })
-
         const payload = {
             max_items: maxItemsSpin.value,
             page_size: pageSizeSpin.value,
@@ -99,10 +79,7 @@ Controls.ScrollView {
             show_pinned_tab: showPinnedCheck.checked,
             vscode_db_path: vscodeDbField.text.trim(),
             terminal: terminalField.text.trim(),
-            terminal_editor: terminalEditorField.text.trim(),
-            preview_shortcut: previewShortcutField.text.trim() || "Space",
-            excluded_directories: excluded,
-            excluded_extensions: excludedExts
+            terminal_editor: terminalEditorField.text.trim()
         }
 
         const args = "--set-config " + backend.shQuote(JSON.stringify(payload))
@@ -136,23 +113,23 @@ Controls.ScrollView {
         }
     }
 
-    Dialogs.FolderDialog {
-        id: excludedDirDialog
-        title: "Exclude directory"
-        onAccepted: {
-            const dirPath = backend.localPathFromUrl(excludedDirDialog.selectedFolder)
-            if (dirPath) {
-                const existing = excludedArea.text.trim()
-                excludedArea.text = existing ? existing + "\n" + dirPath : dirPath
-                configPage.unsavedChanges = true
-            }
-        }
-    }
-
     Component.onCompleted: Qt.callLater(loadSettings)
 
-    Kirigami.FormLayout {
+    Item {
         width: configPage.availableWidth
+        implicitHeight: generalForm.implicitHeight + Kirigami.Units.largeSpacing * 2
+
+        Kirigami.FormLayout {
+            id: generalForm
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Kirigami.Units.largeSpacing
+
+            Kirigami.Separator {
+            Kirigami.FormData.isSection: true
+            Kirigami.FormData.label: "General & Display"
+        }
 
         Controls.SpinBox {
             id: maxItemsSpin
@@ -279,6 +256,7 @@ Controls.ScrollView {
 
             Kirigami.InlineMessage {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 type: Kirigami.MessageType.Warning
                 visible: vscodeDbField.text.trim().length > 0 && !configPage.vscodeDbValid
                 text: "The configured state.vscdb file was not found on disk."
@@ -298,41 +276,6 @@ Controls.ScrollView {
             Kirigami.FormData.label: "Preferred CLI editor:"
             Layout.fillWidth: true
             placeholderText: "Empty = auto (micro, nvim, vim, nano) or binary path"
-            onTextEdited: configPage.unsavedChanges = true
-        }
-
-        Controls.TextField {
-            id: previewShortcutField
-            Kirigami.FormData.label: "Preview shortcut:"
-            Layout.fillWidth: true
-            placeholderText: "Space (or Ctrl+Space, F3, …)"
-            onTextEdited: configPage.unsavedChanges = true
-        }
-
-        ColumnLayout {
-            Kirigami.FormData.label: "Excluded directories (one per line):"
-            Layout.fillWidth: true
-
-            Controls.TextArea {
-                id: excludedArea
-                Layout.fillWidth: true
-                implicitHeight: Kirigami.Units.gridUnit * 5
-                placeholderText: "/home/user/Downloads"
-                onTextChanged: configPage.unsavedChanges = true
-            }
-
-            Controls.Button {
-                text: "Add directory…"
-                icon.name: "folder-new"
-                onClicked: excludedDirDialog.open()
-            }
-        }
-
-        Controls.TextField {
-            id: excludedExtField
-            Kirigami.FormData.label: "Excluded file extensions:"
-            Layout.fillWidth: true
-            placeholderText: ".png, .tmp, .log"
             onTextEdited: configPage.unsavedChanges = true
         }
 
@@ -365,7 +308,11 @@ Controls.ScrollView {
         Controls.Label {
             visible: configPage.statusMessage.length > 0
             text: configPage.statusMessage
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+            Layout.preferredWidth: 0
             opacity: 0.85
+        }
         }
     }
 }
