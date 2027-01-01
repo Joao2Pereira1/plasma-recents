@@ -26,7 +26,7 @@ pytest -v --cov=src/contents/scripts --cov-report=term-missing
 ```bash
 /usr/lib/qt6/bin/qmllint \
   src/contents/ui/main.qml \
-  src/contents/ui/configGeneral.qml \
+  src/contents/ui/config*.qml \
   src/contents/ui/components/*.qml \
   src/contents/config/config.qml
 ```

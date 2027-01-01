@@ -1,6 +1,6 @@
 # Architecture — Plasma Recents
 
-Última atualização: 2026-12-30 (v1.6.0+)
+Última atualização: 2027-01-01 (v1.7.0-dev)
 
 ## Overview
 
@@ -12,19 +12,24 @@
 ```text
 KDE Plasma 6
    │
+   ├── src/contents/config/config.qml     (Plasma 6 settings categories: General, Exclusions, Shortcuts)
    ├── src/contents/ui/main.qml           (visual orchestrator, tabs, preview, layout)
-   ├── src/contents/ui/configGeneral.qml  (Plasma 6 settings page)
+   ├── src/contents/ui/configGeneral.qml  (Plasma 6 General settings page)
+   ├── src/contents/ui/configExclusions.qml (Exclusions & hidden items management)
+   ├── src/contents/ui/configShortcuts.qml  (Customizable shortcuts with conflict detection)
    ├── src/contents/ui/js/
    │    ├── itemUtils.js                  (file categories, KDE MIME icons, project colors)
    │    ├── dateUtils.js                  (relative times, due-date badges, flexible parser)
    │    ├── searchUtils.js                (structured filters + fuzzy matcher)
-   │    └── itemStateUtils.js             (normalization + pure optimistic state helpers)
+   │    ├── itemStateUtils.js             (normalization + pure optimistic state helpers)
+   │    └── shortcutUtils.js              (shortcut defaults, normalization, conflict checks)
    └── src/contents/ui/components/
         ├── BackendClient.qml             (DataSource JSON-over-CLI bridge + shQuote)
         ├── ItemActionsController.qml     (backend-mutating actions & optimistic rollback)
         ├── SearchFilterBar.qml           (search field, Type/Time filter menus, match count)
         ├── CrossTabMatchesBar.qml        (clickable match counts in other tabs during search)
-        ├── ShortcutController.qml        (centralized popup keyboard shortcuts)
+        ├── ShortcutController.qml        (centralized configurable popup keyboard shortcuts)
+        ├── ShortcutCaptureButton.qml     (click-to-record shortcut button for settings)
         ├── RecentItemDelegate.qml        (item card, clickable note/deadline strip, actions)
         ├── ItemDragHandle.qml            (file drag & temporary folder ZIP state machine)
         ├── ItemMenus.qml                 (Open With, context menu, Add Pinned menu)
@@ -63,7 +68,7 @@ All widget-owned JSON files are written atomically via `utils/storage.py:write_j
 
 | Path | Responsibility |
 |---|---|
-| `$XDG_CONFIG_HOME/recents-tracker-widget/config.json` | User settings (`max_items`, `page_size`, tab visibility, `colored_badges`, `excluded_extensions`, `terminal_editor`, `preview_shortcut`, overrides) |
+| `$XDG_CONFIG_HOME/recents-tracker-widget/config.json` | User settings (`max_items`, `page_size`, tab visibility, `colored_badges`, `excluded_directories`, `excluded_extensions`, `hidden_items`, `terminal_editor`, `shortcuts`, `preview_shortcut`, overrides) |
 | `$XDG_CONFIG_HOME/recents-tracker-widget/apps.json` | Applications for **Open With** (`mime_types`, `supports_directories`, `terminal`) |
 | `$XDG_CONFIG_HOME/recents-tracker-widget/history.json` | Favorites, per-extension application usage, frecency timestamps, local `aliases`, and universal item `notes` (`note` + `due_date`) |
 | `$XDG_CONFIG_HOME/recents-tracker-widget/pinned.json` | Curated independent Pinned list (ordered files and folders, with legacy metadata sync) |
